@@ -2828,8 +2828,17 @@ ucl_parse_macro_arguments(struct ucl_parser *parser,
 			 * object from that
 			 */
 			params_parser = ucl_parser_new(parser->flags);
+			/*
+			 * The arguments are parsed by a parser of their own, which would
+			 * restart the include nesting count at zero and let an include
+			 * in the arguments of a macro recurse without a limit.
+			 */
+			params_parser->recursion = parser->recursion;
 			if (!ucl_parser_add_chunk(params_parser, c, args_len)) {
-				ucl_set_err(parser, UCL_ESYNTAX, "macro arguments parsing error",
+				const char *perr = ucl_parser_get_error(params_parser);
+
+				ucl_set_err(parser, UCL_ESYNTAX,
+							perr != NULL ? perr : "macro arguments parsing error",
 							&parser->err);
 			}
 			else {
