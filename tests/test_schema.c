@@ -155,6 +155,7 @@ main (int argc, char **argv)
 	}
 	obj = ucl_parser_get_object (parser);
 	ucl_parser_free (parser);
+	free (buf);
 
 	while ((elt = ucl_object_iterate (obj, &iter, true)) != NULL) {
 		ret = perform_tests (elt);
