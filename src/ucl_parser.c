@@ -3286,7 +3286,23 @@ ucl_state_machine(struct ucl_parser *parser)
 				}
 				p = chunk->pos;
 				if (macro_args) {
-					SKIP_SPACES_COMMENTS(parser, chunk, p);
+					/*
+					 * SKIP_SPACES_COMMENTS returns on an unterminated comment,
+					 * which would leak the arguments
+					 */
+					while (p < chunk->end) {
+						if (!ucl_test_character(*p, UCL_CHARACTER_WHITESPACE_UNSAFE)) {
+							if (chunk->remain >= 2 && ucl_lex_is_comment(p[0], p[1])) {
+								if (!ucl_skip_comments(parser)) {
+									ucl_object_unref(macro_args);
+									return false;
+								}
+								p = chunk->pos;
+							}
+							break;
+						}
+						ucl_chunk_skipc(chunk, p);
+					}
 				}
 			}
 			else {

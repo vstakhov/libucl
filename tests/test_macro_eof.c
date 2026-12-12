@@ -5,6 +5,11 @@
  * Each input is placed so that its last byte is the last byte of a mapped
  * page and the following page is PROT_NONE, mirroring the mmap() layout
  * used by ucl_parser_add_fd(). Any overread faults even without sanitizers.
+ *
+ * Under LeakSanitizer the failing cases also check that the parsed macro
+ * arguments are released. The arguments are parsed only when something
+ * follows the closing ')', so the inputs ending right at it cover the
+ * overread alone.
  */
 
 #include <stdio.h>
@@ -27,6 +32,12 @@ static const struct macro_eof_case cases[] = {
 	{".priority(a=1)#c", false},
 	{".priority(a=1)/* c */", false},
 	{"a = 1; .priority(a=1)", false},
+	{"a = 1; .priority(a=1) ", false},
+	{".priority(a=1) /* c", false},
+	{".priority(a=1)/*", false},
+	{".priority(a=1) \"2", false},
+	{".priority(a=1) {2", false},
+	{".priority(a=1) x", false},
 	{".priority(a=1) 2", true},
 	{".priority(a=1) \"2\"", true},
 	{".priority 1", true},
@@ -47,6 +58,7 @@ main(void)
 	}
 	if (mprotect(map + pg, pg, PROT_NONE) != 0) {
 		perror("mprotect");
+		munmap(map, pg * 2);
 		return EXIT_FAILURE;
 	}
 
@@ -62,6 +74,7 @@ main(void)
 		parser = ucl_parser_new(0);
 		if (parser == NULL) {
 			fprintf(stderr, "cannot create parser\n");
+			munmap(map, pg * 2);
 			return EXIT_FAILURE;
 		}
 		ok = ucl_parser_add_chunk(parser, buf, len);
