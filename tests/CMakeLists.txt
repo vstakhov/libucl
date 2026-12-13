@@ -93,6 +93,13 @@ IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	add_test(NAME test_dup_error_key COMMAND test_dup_error_key)
 ENDIF()
 
+add_executable(test_emit_keys test_emit_keys.c)
+target_include_directories(test_emit_keys PRIVATE ${COMMON_TEST_INCLUDES})
+target_link_libraries(test_emit_keys PRIVATE ${COMMON_TEST_LIBS})
+IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+	add_test(NAME test_emit_keys COMMAND test_emit_keys)
+ENDIF()
+
 add_executable(test_key_alias test_key_alias.c)
 target_include_directories(test_key_alias PRIVATE ${COMMON_TEST_INCLUDES})
 target_link_libraries(test_key_alias PRIVATE ${COMMON_TEST_LIBS})
