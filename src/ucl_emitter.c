@@ -102,6 +102,32 @@ ucl_add_tabs(const struct ucl_emitter_functions *func, unsigned int tabs,
 }
 
 /**
+ * Check whether the UCL parser reads an unquoted key back as the same key. It
+ * takes one key start character followed by key characters; anything else ends
+ * the key or is rejected.
+ */
+static bool
+ucl_emitter_key_is_bare(const char *key, size_t keylen)
+{
+	size_t i;
+
+	if (keylen == 0) {
+		return true;
+	}
+	if (!ucl_test_character((unsigned char) key[0], UCL_CHARACTER_KEY_START)) {
+		return false;
+	}
+
+	for (i = 1; i < keylen; i++) {
+		if (!ucl_test_character((unsigned char) key[i], UCL_CHARACTER_KEY)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/**
  * Print key for the element
  * @param ctx
  * @param obj
@@ -116,8 +142,13 @@ ucl_emitter_print_key(bool print_key, struct ucl_emitter_context *ctx,
 		return;
 	}
 
+	/*
+	 * The flag alone is not enough: only the text parser and
+	 * ucl_object_insert_key set it, so keys from msgpack or cbor lack it
+	 */
 	if (ctx->id == UCL_EMIT_CONFIG) {
-		if (obj->flags & UCL_OBJECT_NEED_KEY_ESCAPE) {
+		if ((obj->flags & UCL_OBJECT_NEED_KEY_ESCAPE) ||
+			!ucl_emitter_key_is_bare(obj->key, obj->keylen)) {
 			ucl_elt_string_write_json(obj->key, obj->keylen, ctx);
 		}
 		else {
@@ -132,7 +163,9 @@ ucl_emitter_print_key(bool print_key, struct ucl_emitter_context *ctx,
 		}
 	}
 	else if (ctx->id == UCL_EMIT_YAML) {
-		if (obj->keylen > 0 && (obj->flags & UCL_OBJECT_NEED_KEY_ESCAPE)) {
+		if (obj->keylen > 0 &&
+			((obj->flags & UCL_OBJECT_NEED_KEY_ESCAPE) ||
+			 !ucl_emitter_key_is_bare(obj->key, obj->keylen))) {
 			ucl_elt_string_write_json(obj->key, obj->keylen, ctx);
 		}
 		else if (obj->keylen > 0) {
