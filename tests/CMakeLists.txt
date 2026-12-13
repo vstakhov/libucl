@@ -93,6 +93,13 @@ IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	add_test(NAME test_dup_error_key COMMAND test_dup_error_key)
 ENDIF()
 
+add_executable(test_msgpack_ext test_msgpack_ext.c)
+target_include_directories(test_msgpack_ext PRIVATE ${COMMON_TEST_INCLUDES})
+target_link_libraries(test_msgpack_ext PRIVATE ${COMMON_TEST_LIBS})
+IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+	add_test(NAME test_msgpack_ext COMMAND test_msgpack_ext)
+ENDIF()
+
 add_executable(test_key_alias test_key_alias.c)
 target_include_directories(test_key_alias PRIVATE ${COMMON_TEST_INCLUDES})
 target_link_libraries(test_key_alias PRIVATE ${COMMON_TEST_LIBS})

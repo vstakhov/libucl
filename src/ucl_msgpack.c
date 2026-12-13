@@ -1166,7 +1166,8 @@ ucl_msgpack_consume(struct ucl_parser *parser)
 				}
 			}
 			else {
-				/* We have parsed ext, ignore it */
+				/* We have parsed ext, ignore it, but it is still an element */
+				container->e.len--;
 			}
 
 			if (ucl_msgpack_is_container_finished(container)) {
@@ -1241,6 +1242,10 @@ ucl_msgpack_consume(struct ucl_parser *parser)
 
 					return false;
 				}
+			}
+			else {
+				/* An ignored ext value drops the pair, but it is still counted */
+				container->e.len--;
 			}
 
 			key = NULL;

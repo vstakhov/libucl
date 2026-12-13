@@ -24,6 +24,7 @@ TESTS = $(test_scripts) \
 		test_copy_failure \
 		test_object_free \
 		test_dup_error_key \
+		test_msgpack_ext \
 		test_special_handlers \
 		test_key_alias
 
@@ -105,7 +106,7 @@ check_PROGRAMS = test_basic test_speed test_generate test_variables test_empty_c
 		 test_schema_refs test_limits \
 		 test_streamline test_msgpack test_macro_args_include test_macro_eof test_msgpack_malformed test_csexp test_cbor test_cbor_vectors \
 		 test_roundtrip test_strnstr test_size_overflow test_copy_failure test_object_free \
-		 test_dup_error_key test_special_handlers test_key_alias
+		 test_dup_error_key test_special_handlers test_key_alias test_msgpack_ext
 
 test_limits_SOURCES = test_limits.c
 test_limits_LDADD = $(common_test_ldadd)
@@ -130,6 +131,10 @@ test_copy_failure_CFLAGS = $(common_test_cflags) -I$(top_srcdir)/klib
 test_dup_error_key_SOURCES = test_dup_error_key.c
 test_dup_error_key_LDADD = $(common_test_ldadd)
 test_dup_error_key_CFLAGS = $(common_test_cflags)
+
+test_msgpack_ext_SOURCES = test_msgpack_ext.c
+test_msgpack_ext_LDADD = $(common_test_ldadd)
+test_msgpack_ext_CFLAGS = $(common_test_cflags)
 
 test_key_alias_SOURCES = test_key_alias.c
 test_key_alias_LDADD = $(common_test_ldadd)
