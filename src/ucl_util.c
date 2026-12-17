@@ -3378,6 +3378,7 @@ ucl_object_lookup_path_char(const ucl_object_t *top, const char *path_in, const 
 	const char *p, *c;
 	char *err_str;
 	unsigned index;
+	unsigned long index_ul;
 
 	if (path_in == NULL || top == NULL) {
 		return NULL;
@@ -3399,10 +3400,14 @@ ucl_object_lookup_path_char(const ucl_object_t *top, const char *path_in, const 
 				switch (top->type) {
 				case UCL_ARRAY:
 					/* Key should be an int */
-					index = strtoul(c, &err_str, 10);
+					index_ul = strtoul(c, &err_str, 10);
 					if (err_str != NULL && (*err_str != sep && *err_str != '\0')) {
 						return NULL;
 					}
+					if (index_ul > UINT_MAX) {
+						return NULL;
+					}
+					index = (unsigned int) index_ul;
 					o = ucl_array_find_index(top, index);
 					break;
 				default:
