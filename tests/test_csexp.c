@@ -380,6 +380,57 @@ test_err_unclosed_with_data(void)
 		  "should reject unclosed lists with data without leaking");
 }
 
+/*
+ * (3:abc)(3:def) — a second complete list after the outermost list
+ * closed. It used to be parsed, silently dropped and leaked.
+ */
+static void
+test_err_concatenated_lists(void)
+{
+	const unsigned char input[] = {
+		'(', '3', ':', 'a', 'b', 'c', ')',
+		'(', '3', ':', 'd', 'e', 'f', ')'
+	};
+	CHECK(parse_fails(input, sizeof(input)),
+		  "should reject a second list after the outermost list");
+}
+
+/*
+ * The same concatenation across two chunks: the parser already holds a
+ * top level object, so the second document has nowhere to go.
+ */
+static void
+test_err_second_chunk(void)
+{
+	const unsigned char first[] = {'(', '3', ':', 'a', 'b', 'c', ')'};
+	const unsigned char second[] = {'(', '3', ':', 'd', 'e', 'f', ')'};
+	struct ucl_parser *parser = ucl_parser_new(UCL_PARSER_DISABLE_MACRO);
+	bool ok;
+
+	ok = ucl_parser_add_chunk_full(parser, first, sizeof(first),
+								   0, UCL_DUPLICATE_APPEND, UCL_PARSE_CSEXP);
+	CHECK(ok, "first chunk should parse");
+
+	ok = ucl_parser_add_chunk_full(parser, second, sizeof(second),
+								   0, UCL_DUPLICATE_APPEND, UCL_PARSE_CSEXP);
+	ucl_parser_free(parser);
+	CHECK(!ok, "should reject a second csexp document");
+}
+
+/*
+ * ((3:abc) — the inner list is closed but the outer one is not. The
+ * finishing state used to accept this as a complete document.
+ */
+static void
+test_err_inner_closed_outer_open(void)
+{
+	const unsigned char input[] = {
+		'(', '(', '3', ':', 'a', 'b', 'c', ')'
+	};
+	CHECK(parse_fails(input, sizeof(input)),
+		  "should reject a document with the outer list still open");
+}
+
 /* ------------------------------------------------------------------ */
 
 int
@@ -407,6 +458,9 @@ main(void)
 	test_err_unclosed_deeply_nested();
 	test_err_open_after_close();
 	test_err_unclosed_with_data();
+	test_err_concatenated_lists();
+	test_err_second_chunk();
+	test_err_inner_closed_outer_open();
 
 	if (failed) {
 		fprintf(stderr, "%d test(s) FAILED\n", failed);
