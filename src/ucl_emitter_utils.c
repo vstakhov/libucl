@@ -277,21 +277,50 @@ ucl_double_fits_int(double val)
 	return val > (double) INT_MIN - 1.0 && val < (double) INT_MAX + 1.0;
 }
 
+/*
+ * Doubles are printed with six decimal places, the format this library has
+ * always produced. That format does not survive a round trip for every value,
+ * though: 1e-7 came out as 0.000000 and 3.14159265358979 as 3.141593. When the
+ * short form would change the value, print enough digits to read it back
+ * exactly.
+ */
+static size_t
+ucl_double_to_buf(char *buf, size_t len, double val)
+{
+	int written;
+
+	if (ucl_double_fits_int(val) && val == (double) (int) val) {
+		/* an integral double keeps its ".0" so that it stays a float */
+		written = snprintf(buf, len, "%.1lf", val);
+	}
+	else {
+		written = snprintf(buf, len, "%lf", val);
+
+		if (written <= 0 || (size_t)written >= len || strtod(buf, NULL) != val) {
+			/* shortest form that reads back as the same double; subnormals
+			 * print shortest from one digit, everything else from DBL_DIG,
+			 * which keeps their output exactly as it was */
+			for (int prec = (fabs(val) < DBL_MIN ? 1 : DBL_DIG); prec <= 17; prec ++) {
+				written = snprintf(buf, len, "%.*lg", prec, val);
+
+				if (written > 0 && (size_t)written < len && strtod(buf, NULL) == val) {
+					break;
+				}
+			}
+		}
+	}
+
+	return written > 0 ? (size_t) written : 0;
+}
+
 static int
 ucl_utstring_append_double(double val, void *ud)
 {
 	UT_string *buf = ud;
-	const double delta = 0.0000001;
+	char nbuf[DBL_MAX_10_EXP + 64];
 
-	if (ucl_double_fits_int(val) && val == (double) (int) val) {
-		utstring_printf(buf, "%.1lf", val);
-	}
-	else if (ucl_double_fits_int(val) && fabs(val - (double) (int) val) < delta) {
-		/* Write at maximum precision */
-		utstring_printf(buf, "%.*lg", DBL_DIG, val);
-	}
-	else {
-		utstring_printf(buf, "%lf", val);
+	if (ucl_double_to_buf(nbuf, sizeof(nbuf), val) > 0) {
+		utstring_printf(buf, "%s", nbuf);
 	}
 
 	return 0;
@@ -336,17 +365,10 @@ static int
 ucl_file_append_double(double val, void *ud)
 {
 	FILE *fp = ud;
-	const double delta = 0.0000001;
+	char nbuf[DBL_MAX_10_EXP + 64];
 
-	if (ucl_double_fits_int(val) && val == (double) (int) val) {
-		fprintf(fp, "%.1lf", val);
-	}
-	else if (ucl_double_fits_int(val) && fabs(val - (double) (int) val) < delta) {
-		/* Write at maximum precision */
-		fprintf(fp, "%.*lg", DBL_DIG, val);
-	}
-	else {
-		fprintf(fp, "%lf", val);
+	if (ucl_double_to_buf(nbuf, sizeof(nbuf), val) > 0) {
+		fputs(nbuf, fp);
 	}
 
 	return 0;
@@ -409,22 +431,15 @@ static int
 ucl_fd_append_double(double val, void *ud)
 {
 	int fd = *(int *) ud;
-	const double delta = 0.0000001;
 	/* "%lf" of DBL_MAX takes more than 300 characters */
 	char nbuf[DBL_MAX_10_EXP + 64];
+	size_t len = ucl_double_to_buf(nbuf, sizeof(nbuf), val);
 
-	if (ucl_double_fits_int(val) && val == (double) (int) val) {
-		snprintf(nbuf, sizeof(nbuf), "%.1lf", val);
-	}
-	else if (ucl_double_fits_int(val) && fabs(val - (double) (int) val) < delta) {
-		/* Write at maximum precision */
-		snprintf(nbuf, sizeof(nbuf), "%.*lg", DBL_DIG, val);
-	}
-	else {
-		snprintf(nbuf, sizeof(nbuf), "%lf", val);
+	if (len == 0) {
+		return 0;
 	}
 
-	return write(fd, nbuf, strlen(nbuf));
+	return write(fd, nbuf, len);
 }
 
 struct ucl_emitter_functions *
