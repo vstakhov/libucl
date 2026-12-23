@@ -45,6 +45,10 @@ test_speed_SOURCES = test_speed.c
 test_speed_LDADD = $(common_test_ldadd)
 test_speed_CFLAGS = $(common_test_cflags)
 
+test_float_roundtrip_SOURCES = test_float_roundtrip.c
+test_float_roundtrip_LDADD = $(common_test_ldadd)
+test_float_roundtrip_CFLAGS = $(common_test_cflags)
+
 test_generate_SOURCES = test_generate.c
 test_generate_LDADD = $(common_test_ldadd)
 test_generate_CFLAGS = $(common_test_cflags)
@@ -101,7 +105,7 @@ test_roundtrip_SOURCES = test_roundtrip.c
 test_roundtrip_LDADD = $(common_test_ldadd)
 test_roundtrip_CFLAGS = $(common_test_cflags)
 
-check_PROGRAMS = test_basic test_speed test_generate test_variables test_empty_chunks test_schema \
+check_PROGRAMS = test_basic test_speed test_generate test_float_roundtrip test_variables test_empty_chunks test_schema \
 		 test_schema_refs test_limits \
 		 test_streamline test_msgpack test_macro_args_include test_macro_eof test_msgpack_malformed test_csexp test_cbor test_cbor_vectors \
 		 test_roundtrip test_strnstr test_size_overflow test_copy_failure test_object_free \

@@ -1,0 +1,5 @@
+#!/bin/sh
+
+PROG=${TEST_BINARY_DIR}/test_float_roundtrip
+
+$PROG
