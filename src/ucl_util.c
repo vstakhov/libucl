@@ -1130,9 +1130,11 @@ ucl_include_url(const unsigned char *data, size_t len,
 	bool res;
 	unsigned char *buf = NULL;
 	size_t buflen = 0;
-	struct ucl_chunk *chunk;
+	struct ucl_chunk *chunk, *outer;
+	struct ucl_stack *cur_st;
 	char urlbuf[PATH_MAX];
 	int prev_state;
+	int zerocopy;
 
 	snprintf(urlbuf, sizeof(urlbuf), "%.*s", (int) len, data);
 
@@ -1177,17 +1179,25 @@ ucl_include_url(const unsigned char *data, size_t len,
 
 	prev_state = parser->state;
 	parser->state = UCL_STATE_INIT;
-
+	/* The URL buffer is freed below, so the tree must not keep
+	 * zero-copy references into it. */
+	zerocopy = parser->flags & UCL_PARSER_ZEROCOPY;
+	parser->flags &= ~UCL_PARSER_ZEROCOPY;
+	outer = parser->chunks;
 	res = ucl_parser_add_chunk_full(parser, buf, buflen, params->priority,
-									params->strat, params->parse_type);
-	if (res == true) {
-		/* Remove chunk from the stack */
+		params->strat, params->parse_type);
+	parser->flags |= zerocopy;
+	/* Remove the chunk(s) pushed for this include, even on failure. */
+	while (parser->chunks != NULL && parser->chunks != outer) {
 		chunk = parser->chunks;
-		if (chunk != NULL) {
-			parser->chunks = chunk->next;
-			ucl_chunk_free(chunk);
-			parser->recursion--;
+		parser->chunks = chunk->next;
+		for (cur_st = parser->stack; cur_st != NULL; cur_st = cur_st->next) {
+			if (cur_st->chunk == chunk) {
+				cur_st->chunk = outer;
+			}
 		}
+		ucl_chunk_free(chunk);
+		parser->recursion--;
 	}
 
 	parser->state = prev_state;
@@ -1629,10 +1639,15 @@ ucl_include_file_single(const unsigned char *data, size_t len,
 		parser->cur_obj = nest_obj;
 	}
 
+	/* The included file is mmap'ed and unmapped below, so the tree
+	 * must not keep zero-copy references into that mapping. */
+	int zerocopy = parser->flags & UCL_PARSER_ZEROCOPY;
+
+	parser->flags &= ~UCL_PARSER_ZEROCOPY;
 	outer = parser->chunks;
 	res = ucl_parser_add_chunk_full(parser, buf, buflen, params->priority,
-									params->strat, params->parse_type);
-
+		params->strat, params->parse_type);
+	parser->flags |= zerocopy;
 	if (res) {
 		/* Stop nesting the include, take 1 level off the stack */
 		if (params->prefix != NULL && nest_obj != NULL) {
