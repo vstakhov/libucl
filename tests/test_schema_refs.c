@@ -533,6 +533,96 @@ test_combinator_errors(void)
 	ucl_object_unref(schema);
 }
 
+/*
+ * Numeric constraints must not leak exclusiveMaximum into minimum or accept
+ * NaN/Inf, additionalItems must not validate the first extra item twice,
+ * maxValues must enforce the exact count, and NULL inputs must fail cleanly.
+ */
+static void
+test_number_constraints_and_null_guards(void)
+{
+	struct ucl_schema_error err;
+	ucl_object_t *schema, *doc;
+
+	/* exclusiveMaximum must not leak into minimum */
+	schema = parse("{\"maximum\": 10, \"exclusiveMaximum\": true, \"minimum\": 0}");
+	assert(validate(schema, NULL, "{\"v\": 0}", &err));
+	assert(!validate(schema, NULL, "{\"v\": 10}", &err));
+	assert(err.code == UCL_SCHEMA_CONSTRAINT);
+	ucl_object_unref(schema);
+
+	/* multipleOf rejects NaN/Inf constraints and values */
+	schema = parse("{\"multipleOf\": nan}");
+	assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	ucl_object_unref(schema);
+
+	schema = parse("{\"multipleOf\": inf}");
+	assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	ucl_object_unref(schema);
+
+	schema = parse("{\"multipleOf\": 2}");
+	assert(validate(schema, NULL, "{\"v\": 4}", &err));
+	assert(!validate(schema, NULL, "{\"v\": nan}", &err));
+	assert(err.code == UCL_SCHEMA_CONSTRAINT);
+	assert(!validate(schema, NULL, "{\"v\": inf}", &err));
+	assert(err.code == UCL_SCHEMA_CONSTRAINT);
+	ucl_object_unref(schema);
+
+	/* minimum/maximum reject NaN constraints and values */
+	schema = parse("{\"minimum\": 0, \"maximum\": 10}");
+	assert(!validate(schema, NULL, "{\"v\": nan}", &err));
+	assert(err.code == UCL_SCHEMA_CONSTRAINT);
+	ucl_object_unref(schema);
+
+	schema = parse("{\"maximum\": nan}");
+	assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	ucl_object_unref(schema);
+
+	schema = parse("{\"minimum\": nan}");
+	assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	ucl_object_unref(schema);
+
+	/* maxValues must reject constraint + 1 repeated values */
+	schema = parse("{\"maxValues\": 1}");
+	doc = parse("a = 1; a = 2;");
+	memset(&err, 0, sizeof(err));
+	assert(!ucl_object_validate(schema, ucl_object_lookup(doc, "a"), &err));
+	assert(err.code == UCL_SCHEMA_CONSTRAINT);
+	ucl_object_unref(doc);
+	doc = parse("a = 1;");
+	memset(&err, 0, sizeof(err));
+	assert(ucl_object_validate(schema, ucl_object_lookup(doc, "a"), &err));
+	ucl_object_unref(doc);
+	ucl_object_unref(schema);
+
+	/* additionalItems validates each extra element once */
+	schema = parse("{\"items\": [{\"type\": \"string\"}], "
+				   "\"additionalItems\": {\"type\": \"integer\"}}");
+	assert(validate(schema, NULL, "{\"v\": [\"a\", 1, 2]}", &err));
+	assert(!validate(schema, NULL, "{\"v\": [\"a\", 1, \"bad\"]}", &err));
+	assert(err.code == UCL_SCHEMA_TYPE_MISMATCH);
+	ucl_object_unref(schema);
+
+	/* NULL schema, object, or root fail cleanly instead of crashing */
+	schema = parse("{\"type\": \"integer\"}");
+	doc = parse("{\"v\": 1}");
+	memset(&err, 0, sizeof(err));
+	assert(!ucl_object_validate(NULL, doc, &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	memset(&err, 0, sizeof(err));
+	assert(!ucl_object_validate(schema, NULL, &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	memset(&err, 0, sizeof(err));
+	assert(!ucl_object_validate_root(schema, doc, NULL, &err));
+	assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+	ucl_object_unref(doc);
+	ucl_object_unref(schema);
+}
+
 int main(int argc, char **argv)
 {
 	(void) argc;
@@ -541,6 +631,7 @@ int main(int argc, char **argv)
 	test_shared_subschema();
 	test_cross_root_cycle();
 	test_non_string_ref();
+	test_number_constraints_and_null_guards();
 	test_malformed_keywords();
 	test_malformed_type_array();
 	test_binary_string_pattern();
