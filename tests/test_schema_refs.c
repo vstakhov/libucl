@@ -533,6 +533,47 @@ test_combinator_errors(void)
 	ucl_object_unref(schema);
 }
 
+/*
+ * Array index components in JSON Pointer $refs must select the requested
+ * element and reject non-numeric, overflowing, or out-of-range indices.
+ */
+static void
+test_array_ref(void)
+{
+	struct ucl_schema_error err;
+	ucl_object_t *schema;
+	static const char *const bad_refs[] = {
+		"{\"$ref\": \"#/defs/2\", \"defs\": [{\"type\": \"string\"}, {\"type\": \"integer\"}]}",
+		"{\"$ref\": \"#/defs/4294967296\", \"defs\": [{\"type\": \"integer\"}]}",
+		"{\"$ref\": \"#/defs/-1\", \"defs\": [{\"type\": \"integer\"}]}",
+		"{\"$ref\": \"#/defs/ 0\", \"defs\": [{\"type\": \"integer\"}]}",
+		"{\"$ref\": \"#/defs/0x\", \"defs\": [{\"type\": \"integer\"}]}",
+		"{\"$ref\": \"#/defs/0/nested\", \"defs\": [1]}",
+	};
+	unsigned int i;
+
+	schema = parse("{\"$ref\": \"#/defs/1\", "
+				   "\"defs\": [{\"type\": \"string\"}, {\"type\": \"integer\"}]}");
+	assert(validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(!validate(schema, NULL, "{\"v\": \"x\"}", &err));
+	assert(err.code == UCL_SCHEMA_TYPE_MISMATCH);
+	ucl_object_unref(schema);
+
+	schema = parse("{\"$ref\": \"#/defs/0\", "
+				   "\"defs\": [{\"type\": \"string\"}, {\"type\": \"integer\"}]}");
+	assert(validate(schema, NULL, "{\"v\": \"x\"}", &err));
+	assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_TYPE_MISMATCH);
+	ucl_object_unref(schema);
+
+	for (i = 0; i < sizeof(bad_refs) / sizeof(bad_refs[0]); i++) {
+		schema = parse(bad_refs[i]);
+		assert(!validate(schema, NULL, "{\"v\": 1}", &err));
+		assert(err.code == UCL_SCHEMA_INVALID_SCHEMA);
+		ucl_object_unref(schema);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	(void) argc;
@@ -541,6 +582,7 @@ int main(int argc, char **argv)
 	test_shared_subschema();
 	test_cross_root_cycle();
 	test_non_string_ref();
+	test_array_ref();
 	test_malformed_keywords();
 	test_malformed_type_array();
 	test_binary_string_pattern();
