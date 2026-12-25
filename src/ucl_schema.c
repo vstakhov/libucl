@@ -361,14 +361,14 @@ ucl_schema_validate_number(const ucl_object_t *schema,
 		if ((elt->type == UCL_FLOAT || elt->type == UCL_INT) &&
 			strcmp(ucl_object_key(elt), "multipleOf") == 0) {
 			constraint = ucl_object_todouble(elt);
-			if (constraint <= 0) {
+			if (!(constraint > 0) || isinf(constraint)) {
 				ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, elt,
 										"multipleOf must be greater than zero");
 				ret = false;
 				break;
 			}
 			val = ucl_object_todouble(obj);
-			if (fabs(remainder(val, constraint)) > alpha) {
+			if (isnan(val) || isinf(val) || fabs(remainder(val, constraint)) > alpha) {
 				ucl_schema_create_error(err, UCL_SCHEMA_CONSTRAINT, obj,
 										"number %.4f is not multiple of %.4f, remainder is %.7f",
 										val, constraint, remainder(val, constraint));
@@ -379,12 +379,19 @@ ucl_schema_validate_number(const ucl_object_t *schema,
 		else if ((elt->type == UCL_FLOAT || elt->type == UCL_INT) &&
 				 strcmp(ucl_object_key(elt), "maximum") == 0) {
 			constraint = ucl_object_todouble(elt);
+			if (isnan(constraint)) {
+				ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, elt,
+										"maximum must be a valid number");
+				ret = false;
+				break;
+			}
+			exclusive = false;
 			test = ucl_object_lookup(schema, "exclusiveMaximum");
 			if (test && test->type == UCL_BOOLEAN) {
 				exclusive = ucl_object_toboolean(test);
 			}
 			val = ucl_object_todouble(obj);
-			if (val > constraint || (exclusive && val >= constraint)) {
+			if (isnan(val) || val > constraint || (exclusive && val >= constraint)) {
 				ucl_schema_create_error(err, UCL_SCHEMA_CONSTRAINT, obj,
 										"number is too big: %.3f, maximum is: %.3f",
 										val, constraint);
@@ -395,12 +402,19 @@ ucl_schema_validate_number(const ucl_object_t *schema,
 		else if ((elt->type == UCL_FLOAT || elt->type == UCL_INT) &&
 				 strcmp(ucl_object_key(elt), "minimum") == 0) {
 			constraint = ucl_object_todouble(elt);
+			if (isnan(constraint)) {
+				ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, elt,
+										"minimum must be a valid number");
+				ret = false;
+				break;
+			}
+			exclusive = false;
 			test = ucl_object_lookup(schema, "exclusiveMinimum");
 			if (test && test->type == UCL_BOOLEAN) {
 				exclusive = ucl_object_toboolean(test);
 			}
 			val = ucl_object_todouble(obj);
-			if (val < constraint || (exclusive && val <= constraint)) {
+			if (isnan(val) || val < constraint || (exclusive && val <= constraint)) {
 				ucl_schema_create_error(err, UCL_SCHEMA_CONSTRAINT, obj,
 										"number is too small: %.3f, minimum is: %.3f",
 										val, constraint);
@@ -647,7 +661,7 @@ ucl_schema_validate_array(const ucl_object_t *schema,
 							ret = false;
 							break;
 						}
-						elt = ucl_array_find_index(obj, idx++);
+						elt = ucl_array_find_index(obj, ++idx);
 					}
 				}
 			}
@@ -987,13 +1001,13 @@ ucl_schema_validate_values(const ucl_object_t *schema, const ucl_object_t *obj,
 		cur = obj;
 		i = 0;
 		while (cur) {
+			i++;
 			if (i > constraint) {
 				ucl_schema_create_error(err, UCL_SCHEMA_CONSTRAINT, obj,
 										"object has more values than defined: %ld",
 										(long int) constraint);
 				return false;
 			}
-			i++;
 			cur = cur->next;
 		}
 	}
@@ -1268,6 +1282,12 @@ bool ucl_object_validate_root_ext(const ucl_object_t *schema,
 		err = &local_err;
 	}
 	memset(err, 0, sizeof(*err));
+
+	if (schema == NULL || obj == NULL || root == NULL) {
+		ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, schema,
+								"schema, object and root must not be NULL");
+		return false;
+	}
 
 	if (ext_refs == NULL) {
 		ext_refs = ucl_object_typed_new(UCL_OBJECT);
