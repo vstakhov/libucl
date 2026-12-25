@@ -39,7 +39,10 @@
 #ifdef HAVE_MATH_H
 #include <math.h>
 #endif
+#include <ctype.h>
+#include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 
 /*
  * A $ref being followed: the schema it resolved to, the object validated
@@ -775,44 +778,46 @@ ucl_schema_resolve_ref_component(const ucl_object_t *cur,
 {
 	const ucl_object_t *res = NULL;
 	char *err_str;
-	int num, i;
+	unsigned long num;
 
 	if (cur->type == UCL_OBJECT) {
 		/* Find a key inside an object */
 		res = ucl_object_lookup_len(cur, refc, len);
 		if (res == NULL) {
 			ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, cur,
-									"reference %s is invalid, missing path component", refc);
+									"reference %.*s is invalid, missing path component",
+									len, refc);
 			return NULL;
 		}
 	}
 	else if (cur->type == UCL_ARRAY) {
 		/* We must figure out a number inside array */
-		num = strtoul(refc, &err_str, 10);
-		if (err_str != NULL && *err_str != '/' && *err_str != '\0') {
+		if (len <= 0 || !isdigit((unsigned char) refc[0])) {
 			ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, cur,
-									"reference %s is invalid, invalid item number", refc);
+									"reference %.*s is invalid, invalid item number",
+									len, refc);
 			return NULL;
 		}
-		res = ucl_array_head(cur);
-		i = 0;
-		while (res != NULL) {
-			if (i == num) {
-				break;
-			}
-			res = res->next;
+		errno = 0;
+		num = strtoul(refc, &err_str, 10);
+		if (errno == ERANGE || err_str != refc + len || num > UINT_MAX) {
+			ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, cur,
+									"reference %.*s is invalid, invalid item number",
+									len, refc);
+			return NULL;
 		}
+		res = ucl_array_find_index(cur, (unsigned int) num);
 		if (res == NULL) {
 			ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, cur,
-									"reference %s is invalid, item number %d does not exist",
-									refc, num);
+									"reference %.*s is invalid, item number %lu does not exist",
+									len, refc, num);
 			return NULL;
 		}
 	}
 	else {
-		ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, res,
-								"reference %s is invalid, contains primitive object in the path",
-								refc);
+		ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, cur,
+								"reference %.*s is invalid, contains primitive object in the path",
+								len, refc);
 		return NULL;
 	}
 
@@ -914,6 +919,13 @@ ucl_schema_resolve_ref(const ucl_object_t *root, const char *ref,
 
 			url_obj = ucl_parser_get_object(parser);
 			ucl_parser_free(parser);
+			if (url_obj == NULL) {
+				ucl_schema_create_error(err, UCL_SCHEMA_INVALID_SCHEMA, root,
+										"cannot fetch reference %s: no root object", p);
+				free(url_copy);
+
+				return NULL;
+			}
 			ext_obj = url_obj;
 			ucl_object_insert_key(ext_ref, url_obj, p, 0, true);
 		}
