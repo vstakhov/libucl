@@ -234,6 +234,13 @@ main (int argc, char **argv)
 	/* No such index */
 	found = ucl_object_lookup_path (obj, ".key4.3");
 	assert (found == NULL);
+	/* Index that does not fit in unsigned int must not alias (LP64) */
+	found = ucl_object_lookup_path (obj, "key4.4294967296");
+	assert (found == NULL);
+	found = ucl_object_lookup_path (obj, "key4.4294967297");
+	assert (found == NULL);
+	found = ucl_object_lookup_path (obj, "key4.-4294967296");
+	assert (found == NULL);
 	/* No such key */
 	found = ucl_object_lookup_path (obj, "key9..key1");
 	assert (found == NULL);
