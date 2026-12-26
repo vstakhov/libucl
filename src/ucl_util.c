@@ -2253,6 +2253,7 @@ bool ucl_inherit_handler(const unsigned char *data, size_t len,
 {
 	const ucl_object_t *parent, *cur;
 	ucl_object_t *target, *copy;
+	struct ucl_stack *st;
 	ucl_object_iter_t it = NULL;
 	bool replace = false;
 	struct ucl_parser *parser = ud;
@@ -2276,6 +2277,23 @@ bool ucl_inherit_handler(const unsigned char *data, size_t len,
 
 	if (args && (cur = ucl_object_lookup(args, "replace")) != NULL) {
 		replace = ucl_object_toboolean(cur);
+	}
+
+	/*
+	 * An object that encloses the target holds the target itself, and with
+	 * it everything copied there before, so each such inherit doubles the
+	 * size of the tree: a few hundred bytes of input could exhaust the
+	 * memory. So does replacing the values of the target by its own copies.
+	 * Inheriting the target itself without replacing is a no-op, as no key
+	 * is copied over an existing one.
+	 */
+	for (st = parser->stack; st != NULL; st = st->next) {
+		if (st->obj == parent && (st != parser->stack || replace)) {
+			ucl_create_err(&parser->err,
+						   "Unable to inherit object %.*s into itself",
+						   (int) len, data);
+			return false;
+		}
 	}
 
 	while ((cur = ucl_object_iterate(parent, &it, true))) {
