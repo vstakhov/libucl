@@ -146,6 +146,25 @@ msgpack_flat_array(unsigned n, size_t *len)
 	return res;
 }
 
+/* A fixmap holding one str16 key of `keylen` bytes and the integer 1 */
+static char *
+msgpack_map_with_key(size_t keylen, size_t *len)
+{
+	char *res = malloc(keylen + 5);
+
+	assert(res != NULL);
+	assert(keylen <= 0xffff);
+	res[0] = '\x81';
+	res[1] = '\xda';
+	res[2] = (char) (keylen >> 8);
+	res[3] = (char) (keylen & 0xff);
+	memset(res + 4, 'a', keylen);
+	res[4 + keylen] = '\x01';
+	*len = keylen + 5;
+
+	return res;
+}
+
 static void
 test_depth(void)
 {
@@ -480,6 +499,23 @@ test_msgpack_limits(void)
 	p = make_parser(&limits);
 	assert(parse_msgpack(p, "\x81\xa5" "abcde" "\x01", 8) == false);
 	assert(ucl_parser_get_error_code(p) == UCL_ELIMIT);
+	ucl_parser_free(p);
+
+	/* Copied keys are charged against max_alloc as well */
+	memset(&limits, 0, sizeof(limits));
+	limits.max_alloc = 512;
+	p = make_parser(&limits);
+	input = msgpack_map_with_key(1024, &len);
+	assert(parse_msgpack(p, input, len) == false);
+	assert(ucl_parser_get_error_code(p) == UCL_ELIMIT);
+	free(input);
+	ucl_parser_free(p);
+
+	limits.max_alloc = 4096;
+	p = make_parser(&limits);
+	input = msgpack_map_with_key(1024, &len);
+	assert(parse_msgpack(p, input, len) == true);
+	free(input);
 	ucl_parser_free(p);
 
 	/* Conforming input is unaffected */
