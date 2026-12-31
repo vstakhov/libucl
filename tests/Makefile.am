@@ -26,7 +26,8 @@ TESTS = $(test_scripts) \
 		test_object_free \
 		test_dup_error_key \
 		test_special_handlers \
-		test_key_alias
+		test_key_alias \
+		test_emit_map_head
 
 TESTS_ENVIRONMENT = $(SH) \
 			TEST_DIR=$(top_srcdir)/tests \
@@ -106,11 +107,15 @@ test_roundtrip_SOURCES = test_roundtrip.c
 test_roundtrip_LDADD = $(common_test_ldadd)
 test_roundtrip_CFLAGS = $(common_test_cflags)
 
+test_emit_map_head_SOURCES = test_emit_map_head.c
+test_emit_map_head_LDADD = $(common_test_ldadd)
+test_emit_map_head_CFLAGS = $(common_test_cflags)
+
 check_PROGRAMS = test_basic test_speed test_generate test_variables test_empty_chunks test_schema \
 		 test_schema_refs test_limits \
 		 test_streamline test_msgpack test_macro_args_include test_macro_eof test_inherit_self test_msgpack_malformed test_csexp test_cbor test_cbor_vectors \
 		 test_roundtrip test_strnstr test_size_overflow test_copy_failure test_object_free \
-		 test_dup_error_key test_special_handlers test_key_alias
+		 test_dup_error_key test_special_handlers test_key_alias test_emit_map_head
 
 test_limits_SOURCES = test_limits.c
 test_limits_LDADD = $(common_test_ldadd)
