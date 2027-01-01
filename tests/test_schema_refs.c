@@ -397,7 +397,7 @@ test_external_ref(void)
 {
 	static const char content[] = "{\"type\": \"integer\"}";
 	struct ucl_schema_error err;
-	ucl_object_t *schema;
+	ucl_object_t *schema, *ext;
 	char fname[] = "schema_ref_XXXXXX", buf[128];
 	int fd;
 
@@ -416,6 +416,13 @@ test_external_ref(void)
 	snprintf(buf, sizeof(buf), "{\"$ref\": \"%s#\"}", fname);
 	schema = parse(buf);
 	assert(validate(schema, NULL, "{\"v\": 1}", &err));
+
+	/* References of a wrong type, where it cannot be stored */
+	ext = parse("[1]");
+	assert(!validate(schema, ext, "{\"v\": 1}", &err));
+	assert(err.code == UCL_SCHEMA_INTERNAL_ERROR);
+	assert(strstr(err.msg, "cannot store reference") != NULL);
+	ucl_object_unref(ext);
 	ucl_object_unref(schema);
 
 	/* A file that does not parse */

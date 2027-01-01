@@ -1341,7 +1341,7 @@ lua_ucl_parser_validate (lua_State *L)
 			if (!ucl_parser_add_file (schema_parser, schema_file)) {
 				lua_pushboolean (L, false);
 				lua_pushfstring (L, "cannot parse schema file \"%s\": "
-						"%s", schema_file, ucl_parser_get_error (parser));
+						"%s", schema_file, ucl_parser_get_error (schema_parser));
 				ucl_parser_free (schema_parser);
 
 				return 2;
@@ -1537,7 +1537,7 @@ lua_ucl_object_validate (lua_State *L)
 				lua_pushnil (L);
 
 				if (ext_refs) {
-					lua_ucl_push_opaque (L, ext_refs);
+					lua_ucl_push_opaque (L, ucl_object_ref (ext_refs));
 				}
 			}
 			else {
@@ -1545,7 +1545,7 @@ lua_ucl_object_validate (lua_State *L)
 				lua_pushfstring (L, "validation error: %s", err.msg);
 
 				if (ext_refs) {
-					lua_ucl_push_opaque (L, ext_refs);
+					lua_ucl_push_opaque (L, ucl_object_ref (ext_refs));
 				}
 			}
 		}
@@ -1555,7 +1555,7 @@ lua_ucl_object_validate (lua_State *L)
 			lua_pushfstring (L, "cannot find the requested path: %s", path);
 
 			if (ext_refs) {
-				lua_ucl_push_opaque (L, ext_refs);
+				lua_ucl_push_opaque (L, ucl_object_ref (ext_refs));
 			}
 		}
 	}
