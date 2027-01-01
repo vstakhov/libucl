@@ -439,6 +439,27 @@ test_userdata(lua_State *L)
 	lua_close(other);
 }
 
+/* A function kept the state of the coroutine it was imported in */
+static void
+test_function_of_coroutine(lua_State *L)
+{
+	lua_State *co = lua_newthread(L);
+	ucl_object_t *obj;
+	unsigned char *out;
+
+	assert(luaL_dostring(co, "return {function() return 'res' end}") == 0);
+	obj = ucl_object_lua_import(co, 1);
+	assert(obj != NULL);
+	lua_settop(L, 0);
+	lua_gc(L, LUA_GCCOLLECT, 0);
+	lua_gc(L, LUA_GCCOLLECT, 0);
+
+	out = ucl_object_emit(obj, UCL_EMIT_JSON_COMPACT);
+	assert(out != NULL && strcmp((char *) out, "[\"res\"]") == 0);
+	free(out);
+	ucl_object_unref(obj);
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -460,6 +481,7 @@ int main(int argc, char **argv)
 	test_emit_function(L);
 	test_explicit_gc(L);
 	test_userdata(L);
+	test_function_of_coroutine(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
