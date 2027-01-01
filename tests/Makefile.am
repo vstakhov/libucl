@@ -26,7 +26,8 @@ TESTS = $(test_scripts) \
 		test_object_free \
 		test_dup_error_key \
 		test_special_handlers \
-		test_key_alias
+		test_key_alias \
+		test_refcount
 
 TESTS_ENVIRONMENT = $(SH) \
 			TEST_DIR=$(top_srcdir)/tests \
@@ -110,7 +111,7 @@ check_PROGRAMS = test_basic test_speed test_generate test_variables test_empty_c
 		 test_schema_refs test_limits \
 		 test_streamline test_msgpack test_macro_args_include test_macro_eof test_inherit_self test_msgpack_malformed test_csexp test_cbor test_cbor_vectors \
 		 test_roundtrip test_strnstr test_size_overflow test_copy_failure test_object_free \
-		 test_dup_error_key test_special_handlers test_key_alias
+		 test_dup_error_key test_special_handlers test_key_alias test_refcount
 
 test_limits_SOURCES = test_limits.c
 test_limits_LDADD = $(common_test_ldadd)
@@ -145,3 +146,7 @@ test_special_handlers_LDADD = $(common_test_ldadd)
 # Includes ucl_parser.c, which libucl itself builds with -Wno-pointer-sign
 test_special_handlers_CFLAGS = $(common_test_cflags) -I$(top_srcdir)/klib \
 					-Wno-pointer-sign
+
+test_refcount_SOURCES = test_refcount.c
+test_refcount_LDADD = $(common_test_ldadd)
+test_refcount_CFLAGS = $(common_test_cflags)
