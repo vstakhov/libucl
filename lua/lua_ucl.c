@@ -102,6 +102,7 @@ struct lua_ucl_import_state {
 	unsigned int depth;
 	bool failed; /* too deep or out of stack, the import returns NULL */
 	int err_ref; /* the error to raise if it failed because of one */
+	bool under_key; /* the next value is that of a key, which can have many */
 };
 
 static ucl_object_t* ucl_object_lua_fromtable (lua_State *L, int idx,
@@ -393,7 +394,10 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 	size_t keylen;
 	const char *k;
 	bool is_array = true, is_implicit = false, found_mt = false;
+	bool under_key = st->under_key;
 	size_t max = 0, nelts = 0;
+
+	st->under_key = false;
 
 	if (st->depth >= LUA_UCL_MAX_DEPTH ||
 			!lua_checkstack (L, LUA_UCL_IMPORT_SLOTS)) {
@@ -429,7 +433,8 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 				nelts = max;
 			} else if (strcmp (classname, UCL_IMPL_ARRAY_TYPE_META) == 0) {
 				is_array = true;
-				is_implicit = true;
+				/* Without a key there is nothing to repeat */
+				is_implicit = under_key;
 				found_mt = true;
 #if LUA_VERSION_NUM >= 502
 				max = lua_rawlen (L, idx);
@@ -509,16 +514,26 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 			/* copy key to avoid modifications */
 			lua_pushvalue (L, -2);
 			k = lua_tolstring (L, -1, &keylen);
+
+			if (k == NULL) {
+				/* Neither a string nor a number */
+				lua_pop (L, 2);
+				continue;
+			}
+
+			st->under_key = true;
 			obj = ucl_object_lua_fromelt (L, lua_gettop (L) - 1, st);
+			st->under_key = false;
 
-			if (obj != NULL) {
-				ucl_object_insert_key (top, obj, k, keylen, true);
+			/* Each value of a repeated key needs its own copy of the key */
+			while (obj != NULL) {
+				cur = obj;
+				obj = cur->next;
+				cur->next = NULL;
+				cur->prev = cur;
 
-				DL_FOREACH (obj, cur) {
-					if (cur->keylen == 0) {
-						cur->keylen = obj->keylen;
-						cur->key = obj->key;
-					}
+				if (!ucl_object_insert_key (top, cur, k, keylen, true)) {
+					ucl_object_unref (cur);
 				}
 			}
 			lua_pop (L, 2);
@@ -678,7 +693,7 @@ static ucl_object_t *
 ucl_object_lua_import_common (lua_State *L, int idx, ucl_string_flags_t flags)
 {
 	ucl_object_t *obj;
-	struct lua_ucl_import_state st = {flags, 0, false, LUA_NOREF};
+	struct lua_ucl_import_state st = {flags, 0, false, LUA_NOREF, false};
 
 	if (lua_type (L, idx) == LUA_TTABLE) {
 		obj = ucl_object_lua_fromtable (L, idx, &st);

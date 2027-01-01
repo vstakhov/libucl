@@ -287,6 +287,32 @@ test_gen_ucl(lua_State *L)
 			"assert(not ok and err == e)\n");
 }
 
+static void
+test_import_keys(lua_State *L)
+{
+	run_lua(L, "import keys",
+			"local ucl = require 'ucl'\n"
+			"local function parse(s)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  return p:get_object()\n"
+			"end\n"
+			/* All the values of a repeated key are kept without the key too */
+			"local a = parse('a = 1; a = 2; a = 3').a\n"
+			"assert(ucl.to_json(a, true) == '[1,2,3]')\n"
+			"assert(ucl.to_json({a, 4}, true) == '[[1,2,3],4]')\n"
+			"assert(ucl.to_json({x = a}, true) == '{\"x\":[1,2,3]}')\n"
+			/* and each is emitted with the key escaped */
+			"local o = parse('{\"x = 1; evil\": true, \"x = 1; evil\": false}')\n"
+			"o = parse(ucl.to_config(o))\n"
+			"assert(o.x == nil and o.evil == nil)\n"
+			"assert(o['x = 1; evil'][1] == true and o['x = 1; evil'][2] == false)\n"
+			/* without merging objects */
+			"o = parse('a { b = 1 } a { c = 2 }')\n"
+			"assert(ucl.to_json(o, true) == '{\"a\":[{\"b\":1},{\"c\":2}]}')\n"
+			"assert(ucl.to_json({[true] = {1}, x = 1}, true) == '{\"x\":1}')\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -302,6 +328,7 @@ int main(int argc, char **argv)
 	test_depth_limits(L);
 	test_binary_strings(L);
 	test_gen_ucl(L);
+	test_import_keys(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
