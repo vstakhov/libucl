@@ -1264,7 +1264,7 @@ lua_ucl_parser_get_object (lua_State *L)
 	int ret = 1;
 
 	parser = lua_ucl_parser_get (L, 1);
-	obj = ucl_parser_get_object (parser);
+	obj = parser != NULL ? ucl_parser_get_object (parser) : NULL;
 
 	if (obj != NULL) {
 		/* Releases our reference even if the conversion raises an error */
@@ -1292,7 +1292,7 @@ lua_ucl_parser_get_object_wrapped (lua_State *L)
 	int ret = 1;
 
 	parser = lua_ucl_parser_get (L, 1);
-	obj = ucl_parser_get_object (parser);
+	obj = parser != NULL ? ucl_parser_get_object (parser) : NULL;
 
 	if (obj != NULL) {
 		lua_ucl_push_opaque (L, obj);
@@ -1383,6 +1383,8 @@ lua_ucl_parser_gc (lua_State *L)
 	struct ucl_parser *parser;
 
 	parser = lua_ucl_parser_get (L, 1);
+	/* It can be called explicitly too, so do not leave a stale pointer */
+	*((struct ucl_parser **) lua_touserdata (L, 1)) = NULL;
 	ucl_parser_free (parser);
 
 	return 0;
@@ -1575,6 +1577,7 @@ lua_ucl_object_gc (lua_State *L)
 	ucl_object_t *obj;
 
 	obj = lua_ucl_object_get (L, 1);
+	*((ucl_object_t **) lua_touserdata (L, 1)) = NULL;
 
 	ucl_object_unref (obj);
 

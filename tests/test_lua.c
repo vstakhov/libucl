@@ -335,6 +335,33 @@ test_emit_function(lua_State *L)
 	lua_settop(L, 0);
 }
 
+/* The methods include __gc, and calling it left a pointer to freed memory */
+static void
+test_explicit_gc(lua_State *L)
+{
+	run_lua(L, "parser closed by a finalizer",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('{\"a\": [' .. ('{\"b\": 1},'):rep(20000) .. '1]}'))\n"
+			"local done = false\n"
+			"local mt = {__gc = function() if not done then done = true; p:__gc() end end}\n"
+			"setmetatable({}, mt)\n"
+			"local o = p:get_object()\n"
+			"assert(#o.a == 20001 and o.a[20000].b == 1)\n");
+	run_lua(L, "explicit __gc",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('a = 1'))\n"
+			"local o = p:get_object_wrapped()\n"
+			"p:__gc(); p:__gc()\n"
+			"assert(o:tostring() == '{\"a\":1}')\n"
+			"assert(p:get_object() == nil and p:get_object_wrapped() == nil)\n"
+			"assert(p:parse_string('a = 1') == false)\n"
+			"assert(p:validate({}) == false)\n"
+			"assert(not pcall(p.get_limits, p))\n"
+			"o:__gc(); o:__gc()\n"
+			"assert(o:tostring() == nil and o:unwrap() == nil)\n"
+			"assert(o:validate(o) == false)\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -352,6 +379,7 @@ int main(int argc, char **argv)
 	test_gen_ucl(L);
 	test_import_keys(L);
 	test_emit_function(L);
+	test_explicit_gc(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
