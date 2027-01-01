@@ -1,5 +1,6 @@
 from .compat import unittest
 import ucl
+import json
 import sys
 
 class LoadTest(unittest.TestCase):
@@ -140,3 +141,13 @@ class LoadTest(unittest.TestCase):
     def test_unicode(self):
         self.assertEqual(ucl.load('{"\u00e9": ["\u65e5\u672c"]}'),
                          { "\u00e9" : ["\u65e5\u672c"] })
+
+    @unittest.skipIf(sys.version_info[0] < 3, 'str is not unicode')
+    def test_surrogate_pairs(self):
+        for text in ("\U0001F600", "a\U00010000b\U0010FFFF", "\uFFFF\U0001F600"):
+            self.assertEqual(ucl.load(json.dumps({ "a" : text, text : 1 })),
+                             { "a" : text, text : 1 })
+        for bad in ("\\ud83d", "\\ud83dx", "\\ud83d\\n12345", "\\ud83d\\ud83d",
+                    "\\ude00\\ud83d", "\\ud83d\\u0041"):
+            with self.assertRaises(UnicodeDecodeError):
+                ucl.load('{"a": "%s"}' % bad)
