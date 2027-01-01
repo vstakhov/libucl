@@ -101,6 +101,7 @@ struct lua_ucl_import_state {
 	ucl_string_flags_t flags;
 	unsigned int depth;
 	bool failed; /* too deep or out of stack, the import returns NULL */
+	int err_ref; /* the error to raise if it failed because of one */
 };
 
 static ucl_object_t* ucl_object_lua_fromtable (lua_State *L, int idx,
@@ -403,8 +404,8 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 
 	st->depth ++;
 
-	if (idx < 0) {
-		/* For negative indicies we want to invert them */
+	if (idx < 0 && idx > LUA_REGISTRYINDEX) {
+		/* For negative indicies we want to invert them, but not upvalues */
 		idx = lua_gettop (L) + idx + 1;
 	}
 
@@ -558,6 +559,10 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 	const char *str;
 	size_t sz;
 
+	if (idx < 0 && idx > LUA_REGISTRYINDEX) {
+		idx = lua_gettop (L) + idx + 1;
+	}
+
 	type = lua_type (L, idx);
 
 	switch (type) {
@@ -622,13 +627,29 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 	case LUA_TTHREAD:
 		if (luaL_getmetafield (L, idx, "__gen_ucl")) {
 			if (lua_isfunction (L, -1)) {
-				lua_settop (L, 3); /* gen, obj, func */
-				lua_insert (L, 1); /* func, gen, obj */
-				lua_insert (L, 2); /* func, obj, gen */
-				lua_call(L, 2, 1);
-				obj = ucl_object_lua_fromelt (L, 1, st);
+				/* What it returns can have the same metamethod again */
+				if (st->depth >= LUA_UCL_MAX_DEPTH ||
+						!lua_checkstack (L, LUA_UCL_IMPORT_SLOTS)) {
+					st->failed = true;
+				}
+				else {
+					lua_pushvalue (L, idx);
+
+					if (lua_pcall (L, 1, 1, 0) == 0) {
+						st->depth ++;
+						obj = ucl_object_lua_fromelt (L, lua_gettop (L), st);
+						st->depth --;
+					}
+					else {
+						/* Raised again once the objects are released */
+						st->failed = true;
+						lua_pushvalue (L, -1);
+						st->err_ref = luaL_ref (L, LUA_REGISTRYINDEX);
+					}
+				}
 			}
-			lua_pop (L, 2);
+			/* Either the metamethod or what replaced it */
+			lua_pop (L, 1);
 		}
 		else {
 			if (type == LUA_TTABLE) {
@@ -653,6 +674,28 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 	return obj;
 }
 
+static ucl_object_t *
+ucl_object_lua_import_common (lua_State *L, int idx, ucl_string_flags_t flags)
+{
+	ucl_object_t *obj;
+	struct lua_ucl_import_state st = {flags, 0, false, LUA_NOREF};
+
+	if (lua_type (L, idx) == LUA_TTABLE) {
+		obj = ucl_object_lua_fromtable (L, idx, &st);
+	}
+	else {
+		obj = ucl_object_lua_fromelt (L, idx, &st);
+	}
+
+	if (st.err_ref != LUA_NOREF) {
+		lua_rawgeti (L, LUA_REGISTRYINDEX, st.err_ref);
+		luaL_unref (L, LUA_REGISTRYINDEX, st.err_ref);
+		lua_error (L);
+	}
+
+	return obj;
+}
+
 /**
  * @function ucl_object_lua_import(L, idx)
  * Extracts ucl object from lua variable at `idx` position,
@@ -665,21 +708,7 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 ucl_object_t *
 ucl_object_lua_import (lua_State *L, int idx)
 {
-	ucl_object_t *obj;
-	struct lua_ucl_import_state st = {UCL_STRING_RAW, 0, false};
-	int t;
-
-	t = lua_type (L, idx);
-	switch (t) {
-	case LUA_TTABLE:
-		obj = ucl_object_lua_fromtable (L, idx, &st);
-		break;
-	default:
-		obj = ucl_object_lua_fromelt (L, idx, &st);
-		break;
-	}
-
-	return obj;
+	return ucl_object_lua_import_common (L, idx, UCL_STRING_RAW);
 }
 
 /**
@@ -694,21 +723,7 @@ ucl_object_lua_import (lua_State *L, int idx)
 ucl_object_t *
 ucl_object_lua_import_escape (lua_State *L, int idx)
 {
-	ucl_object_t *obj;
-	struct lua_ucl_import_state st = {UCL_STRING_ESCAPE, 0, false};
-	int t;
-
-	t = lua_type (L, idx);
-	switch (t) {
-	case LUA_TTABLE:
-		obj = ucl_object_lua_fromtable (L, idx, &st);
-		break;
-	default:
-		obj = ucl_object_lua_fromelt (L, idx, &st);
-		break;
-	}
-
-	return obj;
+	return ucl_object_lua_import_common (L, idx, UCL_STRING_ESCAPE);
 }
 
 static int

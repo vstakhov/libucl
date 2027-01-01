@@ -268,6 +268,25 @@ test_binary_strings(lua_State *L)
 			"check('(3:abc)', 'csexp', 'abc')\n");
 }
 
+/* __gen_ucl took its arguments from fixed slots and dropped what was there */
+static void
+test_gen_ucl(lua_State *L)
+{
+	run_lua(L, "__gen_ucl",
+			"local ucl = require 'ucl'\n"
+			"local function gen(f) return setmetatable({}, {__gen_ucl = f}) end\n"
+			"local x = gen(function(t) assert(type(t) == 'table'); return {'g'} end)\n"
+			"assert(ucl.to_json({x, x, 1}, true) == '[[\"g\"],[\"g\"],1]')\n"
+			"assert(ucl.to_json({a = {b = x}}, true) == '{\"a\":{\"b\":[\"g\"]}}')\n"
+			"assert(ucl.to_json({gen(function() return x end)}, true) == '[[\"g\"]]')\n"
+			"assert(ucl.to_json({gen(true), 1}, true) == '[1]')\n"
+			/* One that returns itself is stopped by the limit */
+			"assert(ucl.to_json({gen(function(t) return t end)}) == nil)\n"
+			"local e = {}\n"
+			"local ok, err = pcall(ucl.to_json, {{1}, gen(function() error(e) end)})\n"
+			"assert(not ok and err == e)\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -282,6 +301,7 @@ int main(int argc, char **argv)
 	test_cyclic_table(L);
 	test_depth_limits(L);
 	test_binary_strings(L);
+	test_gen_ucl(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
