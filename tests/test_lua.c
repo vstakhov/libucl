@@ -249,6 +249,25 @@ test_depth_limits(lua_State *L)
 			"assert(p:get_object_wrapped())\n");
 }
 
+/* Pushing a binary string read its length from a NULL pointer */
+static void
+test_binary_strings(lua_State *L)
+{
+	run_lua(L, "binary strings",
+			"local ucl = require 'ucl'\n"
+			"local function check(s, fmt, expect)\n"
+			"  local p = ucl.untrusted_parser()\n"
+			"  assert(p:parse_string(s, fmt))\n"
+			"  local o = p:get_object()\n"
+			"  assert(#o == 1 and o[1] == expect, fmt)\n"
+			"  assert(p:get_object_wrapped():unwrap()[1] == expect, fmt)\n"
+			"end\n"
+			"check('\\145\\196\\003a\\000b', 'msgpack', 'a\\000b')\n"
+			"check('\\145\\196\\000', 'msgpack', '')\n"
+			"check('\\129\\067a\\000b', 'cbor', 'a\\000b')\n"
+			"check('(3:abc)', 'csexp', 'abc')\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -262,6 +281,7 @@ int main(int argc, char **argv)
 	test_deep_nesting(L);
 	test_cyclic_table(L);
 	test_depth_limits(L);
+	test_binary_strings(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");

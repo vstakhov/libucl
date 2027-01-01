@@ -283,6 +283,8 @@ ucl_object_lua_push_scalar (lua_State *L, const ucl_object_t *obj,
 		int flags, unsigned int depth)
 {
 	struct ucl_lua_funcdata *fd;
+	const char *str;
+	size_t len = 0;
 
 	if ((flags & LUA_UCL_ALLOW_ARRAY) && obj->next != NULL) {
 		/* Actually we need to push this as an array */
@@ -294,7 +296,9 @@ ucl_object_lua_push_scalar (lua_State *L, const ucl_object_t *obj,
 		lua_pushboolean (L, ucl_obj_toboolean (obj));
 		break;
 	case UCL_STRING:
-		lua_pushlstring (L, ucl_obj_tostring (obj), obj->len);
+		/* Binary strings have no C string, so ucl_object_tostring() is NULL */
+		str = ucl_object_tolstring (obj, &len);
+		lua_pushlstring (L, str != NULL ? str : "", str != NULL ? len : 0);
 		break;
 	case UCL_INT:
 #if LUA_VERSION_NUM >= 501
