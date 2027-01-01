@@ -210,6 +210,45 @@ test_cyclic_table(lua_State *L)
 	}
 }
 
+/* What the parser accepts has to survive both conversions, and no more */
+static void
+test_depth_limits(lua_State *L)
+{
+	run_lua(L, "depth limits",
+			"local ucl = require 'ucl'\n"
+			"local function roundtrip(s)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  local out = ucl.to_json(p:get_object(), true)\n"
+			"  assert(type(out) == 'string')\n"
+			"  return out\n"
+			"end\n"
+			"local s = ('['):rep(1024) .. (']'):rep(1024)\n"
+			"assert(roundtrip(s) == s)\n"
+			"s = ('{\"a\":'):rep(1023) .. '{}' .. ('}'):rep(1023)\n"
+			"assert(roundtrip(s) == s)\n"
+			/* Each level of these is an object and the values of its key */
+			"roundtrip(('a {'):rep(1000) .. 'a = 1;' .. ('} a = 2;'):rep(999) .. '}')\n");
+	run_lua(L, "same limit",
+			"local ucl = require 'ucl'\n"
+			"for _, leaf in ipairs({'', '1'}) do\n"
+			"  local s = ('['):rep(2048) .. leaf .. (']'):rep(2048)\n"
+			"  local p = ucl.untrusted_parser({max_depth = 0})\n"
+			"  assert(p:parse_string(s))\n"
+			"  assert(ucl.to_json(p:get_object(), true) == s)\n"
+			"  p = ucl.untrusted_parser({max_depth = 0})\n"
+			"  assert(p:parse_string('[' .. s .. ']'))\n"
+			"  assert(not pcall(p.get_object, p))\n"
+			"end\n");
+	run_lua(L, "unlimited parser",
+			"local ucl = require 'ucl'\n"
+			"local p = ucl.untrusted_parser({max_depth = 0})\n"
+			"assert(p:parse_string(('['):rep(100000) .. (']'):rep(100000)))\n"
+			"local ok, err = pcall(p.get_object, p)\n"
+			"assert(not ok and err:find('nested too deep'), err)\n"
+			"assert(p:get_object_wrapped())\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -222,6 +261,7 @@ int main(int argc, char **argv)
 	test_filter_nil(L);
 	test_deep_nesting(L);
 	test_cyclic_table(L);
+	test_depth_limits(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
