@@ -409,6 +409,73 @@ test_explicit_gc(lua_State *L)
 			"assert(o:validate(o) == false)\n");
 }
 
+/* Any userdata but ucl.null was read as a text of rspamd */
+static void
+test_userdata(lua_State *L)
+{
+	static const char null_code[] =
+			"local ucl = require 'ucl'\n"
+			"assert(ucl.to_json({a = ucl.null, b = 1}, true):find('\"a\":null', 1, true))\n";
+	lua_State *other;
+
+	run_lua(L, "userdata",
+			"local ucl = require 'ucl'\n"
+			"local p = ucl.parser()\n"
+			"assert(p:parse_string('a = [1, {b = c}]'))\n"
+			"local o = p:get_object_wrapped()\n"
+			"assert(ucl.to_json({o, o}, true) == "
+			"'[{\"a\":[1,{\"b\":\"c\"}]},{\"a\":[1,{\"b\":\"c\"}]}]')\n"
+			"assert(ucl.to_json({x = o}, true) == '{\"x\":{\"a\":[1,{\"b\":\"c\"}]}}')\n"
+			"assert(ucl.to_json(o, true) == o:tostring())\n"
+			"assert(ucl.to_json({io.stdout, p, 1}, true) == '[null,null,1]')\n"
+			"assert(not pcall(p.parse_text, p, io.stdout))\n"
+			"o:__gc()\n"
+			"assert(ucl.to_json({o}, true) == '[null]')\n");
+
+	/* ucl.null was compared with that of the last state */
+	other = make_state();
+	run_lua(L, "null of the first state", null_code);
+	run_lua(other, "null of the second state", null_code);
+	lua_close(other);
+}
+
+/* A function kept the state of the coroutine it was imported in */
+static void
+test_function_of_coroutine(lua_State *L)
+{
+	lua_State *co = lua_newthread(L);
+	ucl_object_t *obj;
+	unsigned char *out;
+
+	assert(luaL_dostring(co, "return {function() return 'res' end}") == 0);
+	obj = ucl_object_lua_import(co, 1);
+	assert(obj != NULL);
+	lua_settop(L, 0);
+	lua_gc(L, LUA_GCCOLLECT, 0);
+	lua_gc(L, LUA_GCCOLLECT, 0);
+
+	out = ucl_object_emit(obj, UCL_EMIT_JSON_COMPACT);
+	assert(out != NULL && strcmp((char *) out, "[\"res\"]") == 0);
+	free(out);
+	ucl_object_unref(obj);
+}
+
+/* The tables of get_object() took themselves for wrapped objects */
+static void
+test_table_tostring(lua_State *L)
+{
+	run_lua(L, "tostring",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('a = 1; a = 2; b = [3]'))\n"
+			"local o = p:get_object()\n"
+			"assert(tostring(o.a) == '[1,2]')\n"
+			"assert(tostring(o.b) == '[3]')\n"
+			"o.a = nil\n"
+			"assert(tostring(o) == '{\"b\":[3]}')\n"
+			"o.o = o\n"
+			"assert(tostring(o):find('^table: '))\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -429,6 +496,9 @@ int main(int argc, char **argv)
 	test_import_keys(L);
 	test_emit_function(L);
 	test_explicit_gc(L);
+	test_userdata(L);
+	test_function_of_coroutine(L);
+	test_table_tostring(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");

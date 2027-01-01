@@ -110,13 +110,43 @@ static ucl_object_t* ucl_object_lua_fromtable (lua_State *L, int idx,
 static ucl_object_t* ucl_object_lua_fromelt (lua_State *L, int idx,
 		struct lua_ucl_import_state *st);
 
-static void *ucl_null;
-
 struct _rspamd_lua_text {
 	const char *start;
 	unsigned int len;
 	unsigned int flags;
 };
+
+static bool
+lua_ucl_has_metatable (lua_State *L, int idx, const char *name)
+{
+	bool ret = false;
+
+	if (lua_getmetatable (L, idx)) {
+		luaL_getmetatable (L, name);
+		ret = lua_rawequal (L, -1, -2);
+		lua_pop (L, 2);
+	}
+
+	return ret;
+}
+
+/* Rspamd marks its texts with a cookie in their metatable */
+static bool
+lua_ucl_is_text (lua_State *L, int idx)
+{
+	bool is_text = false;
+
+	if (luaL_getmetafield (L, idx, "cookie")) {
+		is_text = lua_isnumber (L, -1) && lua_tonumber (L, -1) == 0x2b21ef6fU;
+		lua_pop (L, 1);
+	}
+
+#if LUA_VERSION_NUM >= 502
+	return is_text && lua_rawlen (L, idx) >= sizeof (struct _rspamd_lua_text);
+#else
+	return is_text && lua_objlen (L, idx) >= sizeof (struct _rspamd_lua_text);
+#endif
+}
 
 enum lua_ucl_push_flags {
 	LUA_UCL_DEFAULT_FLAGS = 0,
@@ -158,6 +188,8 @@ lua_ucl_userdata_dtor (void *ud)
 	struct ucl_lua_funcdata *fd = (struct ucl_lua_funcdata *)ud;
 
 	luaL_unref (fd->L, LUA_REGISTRYINDEX, fd->idx);
+	/* The last use of it */
+	luaL_unref (fd->L, LUA_REGISTRYINDEX, fd->thread_idx);
 	if (fd->ret != NULL) {
 		free (fd->ret);
 	}
@@ -621,11 +653,16 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 		obj = ucl_object_frombool (lua_toboolean (L, idx));
 		break;
 	case LUA_TUSERDATA:
-		if (lua_topointer (L, idx) == ucl_null) {
+		if (lua_ucl_has_metatable (L, idx, NULL_META)) {
 			obj = ucl_object_typed_new (UCL_NULL);
 		}
-		else {
-			/* Assume it is a text like object */
+		else if (lua_ucl_has_metatable (L, idx, OBJECT_META)) {
+			/* It gets its own key and place, so it cannot be shared */
+			obj = *(ucl_object_t **)lua_touserdata (L, idx);
+			obj = obj != NULL ? ucl_object_copy (obj) :
+					ucl_object_typed_new (UCL_NULL);
+		}
+		else if (lua_ucl_is_text (L, idx)) {
 			struct _rspamd_lua_text *t = lua_touserdata (L, idx);
 
 			if (t) {
@@ -641,6 +678,10 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 					obj->flags |= UCL_OBJECT_BINARY;
 				}
 			}
+		}
+		else {
+			/* Nothing is known about what it has inside */
+			obj = ucl_object_typed_new (UCL_NULL);
 		}
 		break;
 	case LUA_TTABLE:
@@ -683,6 +724,15 @@ ucl_object_lua_fromelt (lua_State *L, int idx, struct lua_ucl_import_state *st)
 					fd->L = L;
 					fd->ret = NULL;
 					fd->idx = luaL_ref (L, LUA_REGISTRYINDEX);
+					fd->thread_idx = LUA_NOREF;
+
+					/* A coroutine can be collected before the object */
+					if (lua_pushthread (L)) {
+						lua_pop (L, 1);
+					}
+					else {
+						fd->thread_idx = luaL_ref (L, LUA_REGISTRYINDEX);
+					}
 
 					obj = ucl_object_new_userdata (lua_ucl_userdata_dtor,
 							lua_ucl_userdata_emitter, (void *)fd);
@@ -1210,7 +1260,7 @@ lua_ucl_parser_parse_text (lua_State *L)
 
 	parser = lua_ucl_parser_get (L, 1);
 
-	if (lua_type (L, 2) == LUA_TUSERDATA) {
+	if (lua_type (L, 2) == LUA_TUSERDATA && lua_ucl_is_text (L, 2)) {
 		t = lua_touserdata (L, 2);
 	}
 	else if (lua_type (L, 2) == LUA_TSTRING) {
@@ -1225,7 +1275,7 @@ lua_ucl_parser_parse_text (lua_State *L)
 		t = &st_t;
 	}
 	else {
-		return luaL_error(L, "invalid argument as input, expected userdata or a string");
+		return luaL_error(L, "invalid argument as input, expected a text or a string");
 	}
 
 	if (lua_type (L, 3) == LUA_TSTRING) {
@@ -1660,15 +1710,42 @@ lua_ucl_object_mt (lua_State *L)
 	lua_pop (L, 1);
 }
 
+/* These are plain tables and not wrapped objects */
+static int
+lua_ucl_table_tostring (lua_State *L)
+{
+	ucl_object_t *obj;
+	enum ucl_emitter format = UCL_EMIT_JSON_COMPACT;
+
+	luaL_checktype (L, 1, LUA_TTABLE);
+
+	if (lua_type (L, 2) == LUA_TSTRING) {
+		format = lua_ucl_str_to_emit_type (lua_tostring (L, 2));
+	}
+
+	obj = ucl_object_lua_import (L, 1);
+
+	if (obj == NULL) {
+		/* It contains itself */
+		lua_pushfstring (L, "table: %p", lua_topointer (L, 1));
+		return 1;
+	}
+
+	lua_ucl_to_string (L, obj, format);
+	ucl_object_unref (obj);
+
+	return 1;
+}
+
 static void
 lua_ucl_types_mt (lua_State *L)
 {
 	luaL_newmetatable (L, UCL_OBJECT_TYPE_META);
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "__tostring");
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "tostring");
 
 	lua_pushstring (L, UCL_OBJECT_TYPE_META);
@@ -1678,10 +1755,10 @@ lua_ucl_types_mt (lua_State *L)
 
 	luaL_newmetatable (L, UCL_ARRAY_TYPE_META);
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "__tostring");
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "tostring");
 
 	lua_pushstring (L, UCL_ARRAY_TYPE_META);
@@ -1691,10 +1768,10 @@ lua_ucl_types_mt (lua_State *L)
 
 	luaL_newmetatable (L, UCL_IMPL_ARRAY_TYPE_META);
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "__tostring");
 
-	lua_pushcfunction (L, lua_ucl_object_tostring);
+	lua_pushcfunction (L, lua_ucl_table_tostring);
 	lua_setfield (L, -2, "tostring");
 
 	lua_pushstring (L, UCL_IMPL_ARRAY_TYPE_META);
@@ -1894,7 +1971,7 @@ luaopen_ucl (lua_State *L)
 	lua_pushcfunction (L, lua_ucl_to_format);
 	lua_setfield (L, -2, "to_format");
 
-	ucl_null = lua_newuserdata (L, 0);
+	lua_newuserdata (L, 0);
 	luaL_getmetatable (L, NULL_META);
 	lua_setmetatable (L, -2);
 
