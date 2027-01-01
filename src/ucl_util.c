@@ -250,6 +250,60 @@ ucl_dtor_worklist_pop(struct ucl_dtor_worklist *wl)
 }
 
 /*
+ * Saturate reference counts at UINT32_MAX so repeated ucl_object_ref() calls
+ * cannot wrap the 32-bit counter back through zero and let a later
+ * ucl_object_unref() free a live object. Once saturated, the count stays
+ * sticky across both ref and unref.
+ */
+static inline void
+ucl_object_ref_inc(ucl_object_t *obj)
+{
+#if defined(HAVE_ATOMIC_BUILTINS) && HAVE_ATOMIC_BUILTINS
+#ifdef __ATOMIC_RELAXED
+	uint32_t cur = __atomic_load_n(&obj->ref, __ATOMIC_RELAXED);
+#else
+	uint32_t cur = __sync_add_and_fetch(&obj->ref, 0);
+#endif
+	while (cur != UINT32_MAX) {
+		uint32_t prev = __sync_val_compare_and_swap(&obj->ref, cur, cur + 1);
+		if (prev == cur) {
+			break;
+		}
+		cur = prev;
+	}
+#else
+	if (obj->ref != UINT32_MAX) {
+		obj->ref++;
+	}
+#endif
+}
+
+static inline bool
+ucl_object_ref_dec(ucl_object_t *obj)
+{
+#if defined(HAVE_ATOMIC_BUILTINS) && HAVE_ATOMIC_BUILTINS
+#ifdef __ATOMIC_RELAXED
+	uint32_t cur = __atomic_load_n(&obj->ref, __ATOMIC_RELAXED);
+#else
+	uint32_t cur = __sync_add_and_fetch(&obj->ref, 0);
+#endif
+	while (cur != UINT32_MAX && cur != 0) {
+		uint32_t prev = __sync_val_compare_and_swap(&obj->ref, cur, cur - 1);
+		if (prev == cur) {
+			return cur == 1;
+		}
+		cur = prev;
+	}
+	return false;
+#else
+	if (obj->ref == UINT32_MAX || obj->ref == 0) {
+		return false;
+	}
+	return (--obj->ref == 0);
+#endif
+}
+
+/*
  * Drop one reference to `obj` and queue it for destruction if that was the
  * last one. `obj` must already be unlinked from whatever contained it.
  */
@@ -263,11 +317,7 @@ ucl_dtor_worklist_unref(void *ptr, void *ud)
 		return;
 	}
 
-#ifdef HAVE_ATOMIC_BUILTINS
-	if (__sync_sub_and_fetch(&obj->ref, 1) == 0) {
-#else
-	if (--obj->ref == 0) {
-#endif
+	if (ucl_object_ref_dec(obj)) {
 		ucl_dtor_worklist_push(wl, obj);
 	}
 }
@@ -4113,11 +4163,7 @@ ucl_object_ref(const ucl_object_t *obj)
 		}
 		else {
 			res = __DECONST(ucl_object_t *, obj);
-#ifdef HAVE_ATOMIC_BUILTINS
-			(void) __sync_add_and_fetch(&res->ref, 1);
-#else
-			res->ref++;
-#endif
+			ucl_object_ref_inc(res);
 		}
 	}
 	return res;
@@ -4246,15 +4292,8 @@ ucl_object_copy(const ucl_object_t *other)
 
 void ucl_object_unref(ucl_object_t *obj)
 {
-	if (obj != NULL) {
-#ifdef HAVE_ATOMIC_BUILTINS
-		unsigned int rc = __sync_sub_and_fetch(&obj->ref, 1);
-		if (rc == 0) {
-#else
-		if (--obj->ref == 0) {
-#endif
-			ucl_object_free_internal(obj, true);
-		}
+	if (obj != NULL && ucl_object_ref_dec(obj)) {
+		ucl_object_free_internal(obj, true);
 	}
 }
 

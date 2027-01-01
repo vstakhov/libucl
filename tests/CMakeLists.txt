@@ -109,6 +109,13 @@ IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	add_test(NAME test_special_handlers COMMAND test_special_handlers)
 ENDIF()
 
+add_executable(test_refcount test_refcount.c)
+target_include_directories(test_refcount PRIVATE ${COMMON_TEST_INCLUDES})
+target_link_libraries(test_refcount PRIVATE ${COMMON_TEST_LIBS})
+IF(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
+	add_test(NAME test_refcount COMMAND test_refcount)
+ENDIF()
+
 # The Lua binding, which only CMake builds
 IF(ENABLE_LUA MATCHES "ON" AND TARGET lua-ucl)
 	add_executable(test_lua test_lua.c)
