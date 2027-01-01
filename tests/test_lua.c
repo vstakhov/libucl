@@ -40,6 +40,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Lua tables of values written as nested braces, keys sorted */
@@ -147,6 +148,220 @@ test_filter_nil(lua_State *L)
 	ucl_object_unref(top);
 }
 
+static void
+run_lua(lua_State *L, const char *what, const char *code)
+{
+	if (luaL_dostring(L, code) != 0) {
+		fprintf(stderr, "%s: %s\n", what, lua_tostring(L, -1));
+		assert(0);
+	}
+	lua_settop(L, 0);
+}
+
+/*
+ * Each level of a nested value took slots of the Lua stack that were never
+ * reserved, so a document of 45 nested arrays was enough to write past its end
+ */
+static void
+test_deep_nesting(lua_State *L)
+{
+	run_lua(L, "deep push",
+			"local ucl = require 'ucl'\n"
+			"local function check(p, open, leaf, close, key, n)\n"
+			"  assert(p:parse_string(open:rep(n) .. leaf .. close:rep(n)))\n"
+			"  local o = p:get_object()\n"
+			"  for i = 1, n do assert(type(o) == 'table', i); o = o[key] end\n"
+			"  assert(type(o) ~= 'table')\n"
+			"end\n"
+			"check(ucl.untrusted_parser(), '[', '1', ']', 1, 64)\n"
+			"check(ucl.untrusted_parser(), '{\"a\":', '1', '}', 'a', 64)\n"
+			"check(ucl.parser(), '[', '1', ']', 1, 500)\n"
+			"check(ucl.parser(), '{\"a\":', '1', '}', 'a', 500)\n");
+	run_lua(L, "deep import",
+			"local ucl = require 'ucl'\n"
+			"for _, k in ipairs({'a', 1}) do\n"
+			"  local t = {}\n"
+			"  for i = 2, 500 do t = {[k] = t} end\n"
+			"  local s = ucl.to_json(t, true)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  assert(ucl.to_json(p:get_object(), true) == s)\n"
+			"end\n");
+}
+
+/* A table that contains itself was converted until the stack was exhausted */
+static void
+test_cyclic_table(lua_State *L)
+{
+	static const char *const cases[] = {
+		"local t = {}; t.a = t; return t",
+		"local t = {1, 2}; t[3] = t; return t",
+		"local t = {}; t.a = {b = {1, {c = t}}, d = 'x'}; return t",
+	};
+	unsigned int i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		assert(luaL_dostring(L, cases[i]) == 0);
+		assert(lua_gettop(L) == 1);
+		assert(ucl_object_lua_import(L, 1) == NULL);
+		assert(lua_gettop(L) == 1);
+		assert(ucl_object_lua_import_escape(L, -1) == NULL);
+		assert(lua_gettop(L) == 1);
+		lua_settop(L, 0);
+	}
+}
+
+/* What the parser accepts has to survive both conversions, and no more */
+static void
+test_depth_limits(lua_State *L)
+{
+	run_lua(L, "depth limits",
+			"local ucl = require 'ucl'\n"
+			"local function roundtrip(s)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  local out = ucl.to_json(p:get_object(), true)\n"
+			"  assert(type(out) == 'string')\n"
+			"  return out\n"
+			"end\n"
+			"local s = ('['):rep(1024) .. (']'):rep(1024)\n"
+			"assert(roundtrip(s) == s)\n"
+			"s = ('{\"a\":'):rep(1023) .. '{}' .. ('}'):rep(1023)\n"
+			"assert(roundtrip(s) == s)\n"
+			/* Each level of these is an object and the values of its key */
+			"roundtrip(('a {'):rep(1000) .. 'a = 1;' .. ('} a = 2;'):rep(999) .. '}')\n");
+	run_lua(L, "same limit",
+			"local ucl = require 'ucl'\n"
+			"for _, leaf in ipairs({'', '1'}) do\n"
+			"  local s = ('['):rep(2048) .. leaf .. (']'):rep(2048)\n"
+			"  local p = ucl.untrusted_parser({max_depth = 0})\n"
+			"  assert(p:parse_string(s))\n"
+			"  assert(ucl.to_json(p:get_object(), true) == s)\n"
+			"  p = ucl.untrusted_parser({max_depth = 0})\n"
+			"  assert(p:parse_string('[' .. s .. ']'))\n"
+			"  assert(not pcall(p.get_object, p))\n"
+			"end\n");
+	run_lua(L, "unlimited parser",
+			"local ucl = require 'ucl'\n"
+			"local p = ucl.untrusted_parser({max_depth = 0})\n"
+			"assert(p:parse_string(('['):rep(100000) .. (']'):rep(100000)))\n"
+			"local ok, err = pcall(p.get_object, p)\n"
+			"assert(not ok and err:find('nested too deep'), err)\n"
+			"assert(p:get_object_wrapped())\n");
+}
+
+/* Pushing a binary string read its length from a NULL pointer */
+static void
+test_binary_strings(lua_State *L)
+{
+	run_lua(L, "binary strings",
+			"local ucl = require 'ucl'\n"
+			"local function check(s, fmt, expect)\n"
+			"  local p = ucl.untrusted_parser()\n"
+			"  assert(p:parse_string(s, fmt))\n"
+			"  local o = p:get_object()\n"
+			"  assert(#o == 1 and o[1] == expect, fmt)\n"
+			"  assert(p:get_object_wrapped():unwrap()[1] == expect, fmt)\n"
+			"end\n"
+			"check('\\145\\196\\003a\\000b', 'msgpack', 'a\\000b')\n"
+			"check('\\145\\196\\000', 'msgpack', '')\n"
+			"check('\\129\\067a\\000b', 'cbor', 'a\\000b')\n"
+			"check('(3:abc)', 'csexp', 'abc')\n");
+}
+
+/* __gen_ucl took its arguments from fixed slots and dropped what was there */
+static void
+test_gen_ucl(lua_State *L)
+{
+	run_lua(L, "__gen_ucl",
+			"local ucl = require 'ucl'\n"
+			"local function gen(f) return setmetatable({}, {__gen_ucl = f}) end\n"
+			"local x = gen(function(t) assert(type(t) == 'table'); return {'g'} end)\n"
+			"assert(ucl.to_json({x, x, 1}, true) == '[[\"g\"],[\"g\"],1]')\n"
+			"assert(ucl.to_json({a = {b = x}}, true) == '{\"a\":{\"b\":[\"g\"]}}')\n"
+			"assert(ucl.to_json({gen(function() return x end)}, true) == '[[\"g\"]]')\n"
+			"assert(ucl.to_json({gen(true), 1}, true) == '[1]')\n"
+			/* One that returns itself is stopped by the limit */
+			"assert(ucl.to_json({gen(function(t) return t end)}) == nil)\n"
+			"local e = {}\n"
+			"local ok, err = pcall(ucl.to_json, {{1}, gen(function() error(e) end)})\n"
+			"assert(not ok and err == e)\n");
+}
+
+static void
+test_import_keys(lua_State *L)
+{
+	run_lua(L, "import keys",
+			"local ucl = require 'ucl'\n"
+			"local function parse(s)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  return p:get_object()\n"
+			"end\n"
+			/* All the values of a repeated key are kept without the key too */
+			"local a = parse('a = 1; a = 2; a = 3').a\n"
+			"assert(ucl.to_json(a, true) == '[1,2,3]')\n"
+			"assert(ucl.to_json({a, 4}, true) == '[[1,2,3],4]')\n"
+			"assert(ucl.to_json({x = a}, true) == '{\"x\":[1,2,3]}')\n"
+			/* and each is emitted with the key escaped */
+			"local o = parse('{\"x = 1; evil\": true, \"x = 1; evil\": false}')\n"
+			"o = parse(ucl.to_config(o))\n"
+			"assert(o.x == nil and o.evil == nil)\n"
+			"assert(o['x = 1; evil'][1] == true and o['x = 1; evil'][2] == false)\n"
+			/* without merging objects */
+			"o = parse('a { b = 1 } a { c = 2 }')\n"
+			"assert(ucl.to_json(o, true) == '{\"a\":[{\"b\":1},{\"c\":2}]}')\n"
+			"assert(ucl.to_json({[true] = {1}, x = 1}, true) == '{\"x\":1}')\n");
+}
+
+/* Emitting a function cleared the stack of the caller */
+static void
+test_emit_function(lua_State *L)
+{
+	ucl_object_t *obj;
+	unsigned char *out;
+
+	assert(luaL_dostring(L, "return {function() return 'res' end}") == 0);
+	obj = ucl_object_lua_import(L, 1);
+	assert(obj != NULL);
+	lua_pushinteger(L, 42);
+
+	out = ucl_object_emit(obj, UCL_EMIT_JSON_COMPACT);
+	assert(out != NULL && strcmp((char *) out, "[\"res\"]") == 0);
+	assert(lua_gettop(L) == 2 && lua_tointeger(L, 2) == 42);
+
+	free(out);
+	ucl_object_unref(obj);
+	lua_settop(L, 0);
+}
+
+/* The methods include __gc, and calling it left a pointer to freed memory */
+static void
+test_explicit_gc(lua_State *L)
+{
+	run_lua(L, "parser closed by a finalizer",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('{\"a\": [' .. ('{\"b\": 1},'):rep(20000) .. '1]}'))\n"
+			"local done = false\n"
+			"local mt = {__gc = function() if not done then done = true; p:__gc() end end}\n"
+			"setmetatable({}, mt)\n"
+			"local o = p:get_object()\n"
+			"assert(#o.a == 20001 and o.a[20000].b == 1)\n");
+	run_lua(L, "explicit __gc",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('a = 1'))\n"
+			"local o = p:get_object_wrapped()\n"
+			"p:__gc(); p:__gc()\n"
+			"assert(o:tostring() == '{\"a\":1}')\n"
+			"assert(p:get_object() == nil and p:get_object_wrapped() == nil)\n"
+			"assert(p:parse_string('a = 1') == false)\n"
+			"assert(p:validate({}) == false)\n"
+			"assert(not pcall(p.get_limits, p))\n"
+			"o:__gc(); o:__gc()\n"
+			"assert(o:tostring() == nil and o:unwrap() == nil)\n"
+			"assert(o:validate(o) == false)\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -157,6 +372,14 @@ int main(int argc, char **argv)
 	L = make_state();
 	test_repeated_keys(L);
 	test_filter_nil(L);
+	test_deep_nesting(L);
+	test_cyclic_table(L);
+	test_depth_limits(L);
+	test_binary_strings(L);
+	test_gen_ucl(L);
+	test_import_keys(L);
+	test_emit_function(L);
+	test_explicit_gc(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
