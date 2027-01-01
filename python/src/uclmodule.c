@@ -447,7 +447,18 @@ ucl_validate (PyObject *self, PyObject *args)
 	ucl_object_unref (data);
 
 	if (!r) {
+#if PY_MAJOR_VERSION < 3
 		PyErr_SetString (SchemaError, err.msg);
+#else
+		/* The message has a fixed size, which can cut a character */
+		PyObject *msg = PyUnicode_DecodeUTF8 (err.msg,
+				(Py_ssize_t)strlen (err.msg), "replace");
+
+		if (msg != NULL) {
+			PyErr_SetObject (SchemaError, msg);
+			Py_DECREF (msg);
+		}
+#endif
 		return NULL;
 	}
 

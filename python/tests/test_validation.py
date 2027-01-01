@@ -39,6 +39,13 @@ class ValidationTest(unittest.TestCase):
             with self.assertRaises(TypeError):
                 ucl.validate(schema, data)
 
+    def test_truncated_message(self):
+        # The message is cut at some byte of a character for most of these
+        for pad in range(4):
+            schema = { "required" : ["x" * pad + "\u65e5" * 60] }
+            with self.assertRaises(ucl.SchemaError):
+                ucl.validate(schema, {})
+
     @classmethod
     def setupValidationTests(cls):
         """Creates each test dynamically from a folder"""
