@@ -1224,7 +1224,7 @@ lua_ucl_parser_validate (lua_State *L)
 			if (!ucl_parser_add_file (schema_parser, schema_file)) {
 				lua_pushboolean (L, false);
 				lua_pushfstring (L, "cannot parse schema file \"%s\": "
-						"%s", schema_file, ucl_parser_get_error (parser));
+						"%s", schema_file, ucl_parser_get_error (schema_parser));
 				ucl_parser_free (schema_parser);
 
 				return 2;

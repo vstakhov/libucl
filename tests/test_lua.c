@@ -126,6 +126,23 @@ test_repeated_keys(lua_State *L)
 	}
 }
 
+/* The error was taken from the parser of the data, which has none */
+static void
+test_validate_schema_error(lua_State *L)
+{
+	static const char code[] =
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('a = 1'))\n"
+			"local res, err = p:validate('/nonexistent/schema.json')\n"
+			"assert(res == false)\n"
+			"assert(err:find('cannot open file', 1, true), err)\n";
+
+	if (luaL_dostring(L, code) != 0) {
+		fprintf(stderr, "schema error: %s\n", lua_tostring(L, -1));
+		assert(0);
+	}
+}
+
 /* The external refs validate() returns were released twice */
 static void
 test_validate_ext_refs(lua_State *L)
@@ -187,6 +204,7 @@ int main(int argc, char **argv)
 	L = make_state();
 	test_repeated_keys(L);
 	test_validate_ext_refs(L);
+	test_validate_schema_error(L);
 	test_filter_nil(L);
 	lua_close(L);
 
