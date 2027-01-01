@@ -120,3 +120,17 @@ class LoadTest(unittest.TestCase):
             'key12': True,
             }
         self.assertEqual(ucl.load(data), valid)
+
+    def test_invalid_utf8(self):
+        # A lone surrogate has no valid UTF-8 form
+        for data in ('{"a": "\\ud800"}', '{"\\ud800": 1}', '["\\ud800"]',
+                     '{"a": [1, {"b": "\\udfff"}]}'):
+            with self.assertRaises(UnicodeDecodeError):
+                ucl.load(data)
+
+    def test_embedded_nul(self):
+        self.assertEqual(ucl.load('{"a": "x\\u0000y"}'), { "a" : "x\0y" })
+
+    def test_unicode(self):
+        self.assertEqual(ucl.load('{"\u00e9": ["\u65e5\u672c"]}'),
+                         { "\u00e9" : ["\u65e5\u672c"] })

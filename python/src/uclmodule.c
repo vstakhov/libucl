@@ -4,107 +4,115 @@
 
 static PyObject *SchemaError;
 
+/* Strings and keys may contain NUL and do not have to be valid UTF-8 */
 static PyObject *
-_basic_ucl_type (ucl_object_t const *obj)
+_ucl_string (const char *str, size_t len)
 {
-	switch (obj->type) {
-	case UCL_INT:
-		return Py_BuildValue ("L", (long long)ucl_object_toint (obj));
-	case UCL_FLOAT:
-		return Py_BuildValue ("d", ucl_object_todouble (obj));
-	case UCL_STRING:
-		return Py_BuildValue ("s", ucl_object_tostring (obj));
-	case UCL_BOOLEAN:
-		return PyBool_FromLong (ucl_object_toboolean (obj));
-	case UCL_TIME:
-		return Py_BuildValue ("d", ucl_object_todouble (obj));
-	case UCL_NULL:
-		Py_RETURN_NONE;
+	if (str == NULL) {
+		str = "";
+		len = 0;
 	}
-	return NULL;
+
+#if PY_MAJOR_VERSION < 3
+	return PyString_FromStringAndSize (str, (Py_ssize_t)len);
+#else
+	return PyUnicode_DecodeUTF8 (str, (Py_ssize_t)len, NULL);
+#endif
 }
 
+/* Returns a new reference, or NULL with a Python exception set */
 static PyObject *
-_iterate_valid_ucl (ucl_object_t const *obj)
+_ucl_to_python (ucl_object_t const *obj)
 {
-	const ucl_object_t *tmp;
+	const ucl_object_t *cur;
 	ucl_object_iter_t it = NULL;
+	PyObject *ret, *key, *val;
+	const char *str;
+	size_t len = 0;
+	int r;
 
-	tmp = obj;
+	switch (obj->type) {
+	case UCL_INT:
+		return PyLong_FromLongLong ((long long)ucl_object_toint (obj));
+	case UCL_FLOAT:
+	case UCL_TIME:
+		return PyFloat_FromDouble (ucl_object_todouble (obj));
+	case UCL_STRING:
+		str = ucl_object_tolstring (obj, &len);
+		return _ucl_string (str, len);
+	case UCL_BOOLEAN:
+		return PyBool_FromLong (ucl_object_toboolean (obj));
+	case UCL_NULL:
+		Py_RETURN_NONE;
+	case UCL_OBJECT:
+		ret = PyDict_New ();
 
-	while ((obj = ucl_object_iterate (tmp, &it, false))) {
-		PyObject *val;
+		while (ret != NULL && (cur = ucl_object_iterate (obj, &it, true))) {
+			str = ucl_object_keyl (cur, &len);
+			key = _ucl_string (str, len);
+			val = key != NULL ? _ucl_to_python (cur) : NULL;
+			r = val != NULL ? PyDict_SetItem (ret, key, val) : -1;
+			Py_XDECREF (key);
+			Py_XDECREF (val);
 
-		val = _basic_ucl_type(obj);
-		if (!val) {
-			PyObject *key = NULL;
-
-			if (obj->key != NULL) {
-				key = Py_BuildValue("s", ucl_object_key(obj));
-			}
-
-			if (obj->type == UCL_OBJECT) {
-				const ucl_object_t *cur;
-				ucl_object_iter_t it_obj = NULL;
-
-				val = PyDict_New();
-
-				while ((cur = ucl_object_iterate (obj, &it_obj, true))) {
-					PyObject *keyobj = Py_BuildValue("s",ucl_object_key(cur));
-					PyDict_SetItem(val, keyobj, _iterate_valid_ucl(cur));
-				}
-			} else if (obj->type == UCL_ARRAY) {
-				const ucl_object_t *cur;
-				ucl_object_iter_t it_obj = NULL;
-
-				val = PyList_New(0);
-
-				while ((cur = ucl_object_iterate (obj, &it_obj, true))) {
-					PyList_Append(val, _iterate_valid_ucl(cur));
-				}
-			} else if (obj->type == UCL_USERDATA) {
-				// XXX: this should be
-				// PyBytes_FromStringAndSize; where is the
-				// length from?
-				val = PyBytes_FromString(obj->value.ud);
+			if (r != 0) {
+				Py_CLEAR (ret);
 			}
 		}
-		return val;
-	}
 
-	PyErr_SetString(PyExc_SystemError, "unhandled type");
-	return NULL;
+		return ret;
+	case UCL_ARRAY:
+		ret = PyList_New (0);
+
+		while (ret != NULL && (cur = ucl_object_iterate (obj, &it, true))) {
+			val = _ucl_to_python (cur);
+			r = val != NULL ? PyList_Append (ret, val) : -1;
+			Py_XDECREF (val);
+
+			if (r != 0) {
+				Py_CLEAR (ret);
+			}
+		}
+
+		return ret;
+	default:
+		PyErr_SetString (PyExc_SystemError, "unhandled type");
+		return NULL;
+	}
 }
 
 static PyObject *
 _internal_load_ucl (char *uclstr)
 {
-	PyObject *ret;
+	PyObject *ret = NULL;
+	ucl_object_t *uclobj;
 	struct ucl_parser *parser =
 	    ucl_parser_new (UCL_PARSER_NO_TIME|UCL_PARSER_NO_IMPLICIT_ARRAYS);
-	bool r = ucl_parser_add_string(parser, uclstr, 0);
 
-	if (r) {
-		if (ucl_parser_get_error (parser)) {
-			PyErr_SetString(PyExc_ValueError, ucl_parser_get_error(parser));
-			ucl_parser_free(parser);
-			ret = NULL;
-			goto return_with_parser;
-		} else {
-			ucl_object_t *uclobj = ucl_parser_get_object(parser);
-			ret = _iterate_valid_ucl(uclobj);
-			ucl_object_unref(uclobj);
-			goto return_with_parser;
-		}
+	if (parser == NULL) {
+		return PyErr_NoMemory ();
+	}
+
+	if (!ucl_parser_add_string (parser, uclstr, 0) ||
+			ucl_parser_get_error (parser) != NULL) {
+		const char *err = ucl_parser_get_error (parser);
+
+		PyErr_SetString (PyExc_ValueError, err != NULL ? err : "parse error");
 	}
 	else {
-		PyErr_SetString(PyExc_ValueError, ucl_parser_get_error (parser));
-		ret = NULL;
-		goto return_with_parser;
+		uclobj = ucl_parser_get_object (parser);
+
+		if (uclobj != NULL) {
+			ret = _ucl_to_python (uclobj);
+			ucl_object_unref (uclobj);
+		}
+		else {
+			PyErr_SetString (PyExc_SystemError, "unhandled type");
+		}
 	}
 
-return_with_parser:
-	ucl_parser_free(parser);
+	ucl_parser_free (parser);
+
 	return ret;
 }
 
@@ -124,91 +132,194 @@ ucl_load (PyObject *self, PyObject *args)
 	return NULL;
 }
 
-static ucl_object_t *
-_iterate_python (PyObject *obj)
+/*
+ * Get the bytes of a Python string, as UTF-8 if it is an unicode one. They
+ * belong to `*holder`, which the caller must release when done with them.
+ */
+static int
+_python_string (PyObject *obj, PyObject **holder, char **str, Py_ssize_t *len)
 {
-	if (obj == Py_None) {
-		return ucl_object_new();
-	}
-	else if (PyBool_Check (obj)) {
-		return ucl_object_frombool (obj == Py_True);
-	}
-#if PY_MAJOR_VERSION < 3
-	else if (PyInt_Check (obj)) {
-		return ucl_object_fromint (PyInt_AsLong (obj));
-	}
-#endif
-	else if (PyLong_Check (obj)) {
-		return ucl_object_fromint (PyLong_AsLong (obj));
-	}
-	else if (PyFloat_Check (obj)) {
-		return ucl_object_fromdouble (PyFloat_AsDouble (obj));
-	}
-	else if (PyUnicode_Check (obj)) {
-		ucl_object_t *ucl_str;
-		PyObject *str = PyUnicode_AsASCIIString(obj);
-		ucl_str = ucl_object_fromstring (PyBytes_AsString (str));
-		Py_DECREF(str);
-		return ucl_str;
-	}
-#if PY_MAJOR_VERSION < 3
-	else if (PyString_Check (obj)) {
-		return ucl_object_fromstring (PyString_AsString (obj));
-	}
-#endif
-	else if (PyDict_Check(obj)) {
-		PyObject *key, *value;
-		Py_ssize_t pos = 0;
-		ucl_object_t *top, *elm;
-		char *keystr = NULL;
+	if (PyUnicode_Check (obj)) {
+		*holder = PyUnicode_AsUTF8String (obj);
 
-		top = ucl_object_typed_new (UCL_OBJECT);
-
-		while (PyDict_Next(obj, &pos, &key, &value)) {
-			elm = _iterate_python(value);
-			
-			if (PyUnicode_Check(key)) {
-				PyObject *keyascii = PyUnicode_AsASCIIString(key);
-				keystr = PyBytes_AsString(keyascii);
-				Py_DECREF(keyascii);
-			}
-#if PY_MAJOR_VERSION < 3
-			else if (PyString_Check(key)) {
-				keystr = PyString_AsString(key);
-			}
-#endif
-			else {
-				PyErr_SetString(PyExc_TypeError, "Unknown key type");
-				return NULL;
-			}
-
-			ucl_object_insert_key (top, elm, keystr, 0, true);
+		if (*holder == NULL) {
+			return -1;
 		}
-
-		return top;
-	}
-	else if (PySequence_Check(obj)) {
-		PyObject *value;
-		Py_ssize_t len, pos;
-		ucl_object_t *top, *elm;
-
-		len  = PySequence_Length(obj);
-		top = ucl_object_typed_new (UCL_ARRAY);
-
-		for (pos = 0; pos < len; pos++) {
-			value = PySequence_GetItem(obj, pos);
-			elm = _iterate_python(value);
-			ucl_array_append(top, elm);
-		}
-
-		return top;
 	}
 	else {
-		PyErr_SetString(PyExc_TypeError, "Unhandled object type");
+		Py_INCREF (obj);
+		*holder = obj;
+	}
+
+	return PyBytes_AsStringAndSize (*holder, str, len);
+}
+
+static bool
+_is_python_string (PyObject *obj)
+{
+#if PY_MAJOR_VERSION < 3
+	if (PyString_Check (obj)) {
+		return true;
+	}
+#endif
+	return PyUnicode_Check (obj);
+}
+
+static ucl_object_t *_iterate_python (PyObject *obj);
+
+static ucl_object_t *
+_iterate_python_dict (PyObject *obj)
+{
+	PyObject *key, *value, *holder;
+	Py_ssize_t pos = 0, keylen;
+	ucl_object_t *top, *elm;
+	char *keystr;
+	bool ok = true;
+
+	top = ucl_object_typed_new (UCL_OBJECT);
+
+	if (top == NULL) {
+		PyErr_NoMemory ();
 		return NULL;
 	}
 
-	return NULL;
+	while (ok && PyDict_Next (obj, &pos, &key, &value)) {
+		if (!_is_python_string (key)) {
+			PyErr_SetString (PyExc_TypeError, "Unknown key type");
+			ok = false;
+			break;
+		}
+
+		/* Converting a sequence can run code that changes the dict */
+		Py_INCREF (key);
+		Py_INCREF (value);
+		holder = NULL;
+		elm = NULL;
+		ok = false;
+
+		if (_python_string (key, &holder, &keystr, &keylen) == 0 &&
+				(elm = _iterate_python (value)) != NULL) {
+			ok = ucl_object_insert_key (top, elm, keystr, (size_t)keylen, true);
+
+			if (!ok) {
+				ucl_object_unref (elm);
+				PyErr_NoMemory ();
+			}
+		}
+
+		Py_XDECREF (holder);
+		Py_DECREF (value);
+		Py_DECREF (key);
+	}
+
+	if (!ok) {
+		ucl_object_unref (top);
+		return NULL;
+	}
+
+	return top;
+}
+
+static ucl_object_t *
+_iterate_python_sequence (PyObject *obj)
+{
+	PyObject *value;
+	Py_ssize_t len, pos;
+	ucl_object_t *top, *elm;
+
+	len = PySequence_Length (obj);
+
+	if (len < 0) {
+		return NULL;
+	}
+
+	top = ucl_object_typed_new (UCL_ARRAY);
+
+	if (top == NULL) {
+		PyErr_NoMemory ();
+		return NULL;
+	}
+
+	for (pos = 0; pos < len; pos++) {
+		value = PySequence_GetItem (obj, pos);
+		elm = value != NULL ? _iterate_python (value) : NULL;
+		Py_XDECREF (value);
+
+		if (elm == NULL) {
+			ucl_object_unref (top);
+			return NULL;
+		}
+
+		if (!ucl_array_append (top, elm)) {
+			ucl_object_unref (elm);
+			ucl_object_unref (top);
+			PyErr_NoMemory ();
+			return NULL;
+		}
+	}
+
+	return top;
+}
+
+/* Returns a new object, or NULL with a Python exception set */
+static ucl_object_t *
+_iterate_python (PyObject *obj)
+{
+	ucl_object_t *ret = NULL;
+
+	if (obj == Py_None) {
+		ret = ucl_object_new ();
+	}
+	else if (PyBool_Check (obj)) {
+		ret = ucl_object_frombool (obj == Py_True);
+	}
+#if PY_MAJOR_VERSION < 3
+	else if (PyInt_Check (obj)) {
+		ret = ucl_object_fromint (PyInt_AsLong (obj));
+	}
+#endif
+	else if (PyLong_Check (obj)) {
+		long long num = PyLong_AsLongLong (obj);
+
+		if (num == -1 && PyErr_Occurred ()) {
+			return NULL;
+		}
+
+		ret = ucl_object_fromint (num);
+	}
+	else if (PyFloat_Check (obj)) {
+		ret = ucl_object_fromdouble (PyFloat_AsDouble (obj));
+	}
+	else if (_is_python_string (obj)) {
+		PyObject *holder = NULL;
+		Py_ssize_t len;
+		char *str;
+
+		if (_python_string (obj, &holder, &str, &len) == 0) {
+			ret = ucl_object_fromlstring (str, (size_t)len);
+		}
+
+		Py_XDECREF (holder);
+	}
+	else if (PyDict_Check (obj) || PySequence_Check (obj)) {
+		/* The containers can be nested too deep, or contain themselves */
+		if (Py_EnterRecursiveCall (" while converting an object to UCL")) {
+			return NULL;
+		}
+
+		ret = PyDict_Check (obj) ? _iterate_python_dict (obj) :
+				_iterate_python_sequence (obj);
+		Py_LeaveRecursiveCall ();
+	}
+	else {
+		PyErr_SetString (PyExc_TypeError, "Unhandled object type");
+	}
+
+	if (ret == NULL && !PyErr_Occurred ()) {
+		PyErr_NoMemory ();
+	}
+
+	return ret;
 }
 
 static PyObject *
@@ -305,8 +416,10 @@ ucl_validate (PyObject *self, PyObject *args)
 		return NULL;
 
 	data = _iterate_python(dataobj);
-	if (!data)
+	if (!data) {
+		ucl_object_unref (schema);
 		return NULL;
+	}
 
 	// validation
 	r = ucl_object_validate (schema, data, &err);

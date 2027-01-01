@@ -1,5 +1,6 @@
 from .compat import unittest
 import ucl
+import json
 import sys
 
 class DumpTest(unittest.TestCase):
@@ -76,3 +77,51 @@ class DumpTest(unittest.TestCase):
         data = { "a" : 1 }
         self.assertEqual(ucl.dump(data, ucl.UCL_EMIT_CBOR),
                          b"\xa1\x61a\x01")
+
+    def test_keys_and_strings(self):
+        data = { "key" : "value", "long key " * 20 : "long value " * 20,
+                 "\u00e9" : "\u65e5\u672c", "q\"" : "a\nb" }
+        res = ucl.dump(data, ucl.UCL_EMIT_JSON)
+        self.assertEqual(json.loads(res), data)
+
+    def test_lone_surrogate(self):
+        for data in ("\ud800", ["\ud800"], { "a" : "\ud800" }, { "\ud800" : 1 }):
+            with self.assertRaises(UnicodeEncodeError):
+                ucl.dump(data)
+
+    def test_int_range(self):
+        data = [2 ** 63 - 1, -2 ** 63, -1]
+        self.assertEqual(json.loads(ucl.dump(data, ucl.UCL_EMIT_JSON)), data)
+        for data in (2 ** 63, [2 ** 63], { "a" : -2 ** 63 - 1 }):
+            with self.assertRaises(OverflowError):
+                ucl.dump(data)
+
+    def test_nested_unsupported(self):
+        for data in ([object()], { "a" : object() }, { "a" : [{ 1 : 2 }] }):
+            with self.assertRaises(TypeError):
+                ucl.dump(data)
+
+    def test_failing_sequence(self):
+        class Broken(list):
+            def __getitem__(self, i):
+                raise KeyError(i)
+        with self.assertRaises(KeyError):
+            ucl.dump({ "a" : Broken([1]) })
+
+    def test_dict_changed_while_dumped(self):
+        data = {}
+        class Clearing(list):
+            def __getitem__(self, i):
+                data.clear()
+                return "x" * 100
+        data["a" * 100] = Clearing([1, 2])
+        self.assertEqual(json.loads(ucl.dump(data, ucl.UCL_EMIT_JSON)),
+                         { "a" * 100 : ["x" * 100] * 2 })
+
+    def test_self_reference(self):
+        lst, dct = [], {}
+        lst.append(lst)
+        dct["a"] = { "b" : [dct] }
+        for data in (lst, dct):
+            with self.assertRaises(RuntimeError): # RecursionError
+                ucl.dump(data)

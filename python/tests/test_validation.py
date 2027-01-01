@@ -34,6 +34,11 @@ class ValidationTest(unittest.TestCase):
                     perform_test(testgroup['schema'], test['data'],
                         test['valid'], test['description'])
 
+    def test_unsupported_data(self):
+        for schema, data in (({}, { "a" : object() }), ({ "a" : object() }, {})):
+            with self.assertRaises(TypeError):
+                ucl.validate(schema, data)
+
     @classmethod
     def setupValidationTests(cls):
         """Creates each test dynamically from a folder"""
