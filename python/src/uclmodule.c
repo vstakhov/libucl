@@ -165,10 +165,13 @@ _is_python_string (PyObject *obj)
 	return PyUnicode_Check (obj);
 }
 
-static ucl_object_t *_iterate_python (PyObject *obj);
+/* The most nested containers that the parser accepts, so load() can read them */
+#define UCL_PYTHON_MAX_DEPTH 1024
+
+static ucl_object_t *_iterate_python (PyObject *obj, unsigned int depth);
 
 static ucl_object_t *
-_iterate_python_dict (PyObject *obj)
+_iterate_python_dict (PyObject *obj, unsigned int depth)
 {
 	PyObject *key, *value, *holder;
 	Py_ssize_t pos = 0, keylen;
@@ -198,7 +201,7 @@ _iterate_python_dict (PyObject *obj)
 		ok = false;
 
 		if (_python_string (key, &holder, &keystr, &keylen) == 0 &&
-				(elm = _iterate_python (value)) != NULL) {
+				(elm = _iterate_python (value, depth)) != NULL) {
 			ok = ucl_object_insert_key (top, elm, keystr, (size_t)keylen, true);
 
 			if (!ok) {
@@ -221,7 +224,7 @@ _iterate_python_dict (PyObject *obj)
 }
 
 static ucl_object_t *
-_iterate_python_sequence (PyObject *obj)
+_iterate_python_sequence (PyObject *obj, unsigned int depth)
 {
 	PyObject *value;
 	Py_ssize_t len, pos;
@@ -242,7 +245,7 @@ _iterate_python_sequence (PyObject *obj)
 
 	for (pos = 0; pos < len; pos++) {
 		value = PySequence_GetItem (obj, pos);
-		elm = value != NULL ? _iterate_python (value) : NULL;
+		elm = value != NULL ? _iterate_python (value, depth) : NULL;
 		Py_XDECREF (value);
 
 		if (elm == NULL) {
@@ -261,9 +264,12 @@ _iterate_python_sequence (PyObject *obj)
 	return top;
 }
 
-/* Returns a new object, or NULL with a Python exception set */
+/*
+ * Returns a new object, or NULL with a Python exception set. `depth` is the
+ * number of containers that `obj` is in.
+ */
 static ucl_object_t *
-_iterate_python (PyObject *obj)
+_iterate_python (PyObject *obj, unsigned int depth)
 {
 	ucl_object_t *ret = NULL;
 
@@ -302,13 +308,27 @@ _iterate_python (PyObject *obj)
 		Py_XDECREF (holder);
 	}
 	else if (PyDict_Check (obj) || PySequence_Check (obj)) {
-		/* The containers can be nested too deep, or contain themselves */
+		/*
+		 * The containers can be nested too deep, or contain themselves. The
+		 * limit of Python depends on its version and not on the stack that is
+		 * left, and the emitter and the validator recurse over the result.
+		 */
+		if (depth >= UCL_PYTHON_MAX_DEPTH) {
+#if PY_VERSION_HEX >= 0x03050000
+			PyErr_SetString (PyExc_RecursionError,
+#else
+			PyErr_SetString (PyExc_RuntimeError,
+#endif
+					"object is nested too deep to convert it to UCL");
+			return NULL;
+		}
+
 		if (Py_EnterRecursiveCall (" while converting an object to UCL")) {
 			return NULL;
 		}
 
-		ret = PyDict_Check (obj) ? _iterate_python_dict (obj) :
-				_iterate_python_sequence (obj);
+		ret = PyDict_Check (obj) ? _iterate_python_dict (obj, depth + 1) :
+				_iterate_python_sequence (obj, depth + 1);
 		Py_LeaveRecursiveCall ();
 	}
 	else {
@@ -345,7 +365,7 @@ ucl_dump (PyObject *self, PyObject *args)
 		Py_RETURN_NONE;
 	}
 
-	root = _iterate_python(obj);
+	root = _iterate_python(obj, 0);
 	if (root) {
 		PyObject *ret;
 		unsigned char *buf;
@@ -411,11 +431,11 @@ ucl_validate (PyObject *self, PyObject *args)
 		return NULL;
 	}
 
-	schema = _iterate_python(schemaobj);
+	schema = _iterate_python(schemaobj, 0);
 	if (!schema)
 		return NULL;
 
-	data = _iterate_python(dataobj);
+	data = _iterate_python(dataobj, 0);
 	if (!data) {
 		ucl_object_unref (schema);
 		return NULL;

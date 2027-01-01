@@ -2,6 +2,7 @@ from .compat import unittest
 import ucl
 import json
 import sys
+import threading
 
 class DumpTest(unittest.TestCase):
     def test_no_args(self):
@@ -132,3 +133,46 @@ class DumpTest(unittest.TestCase):
         for emitter in (ucl.UCL_EMIT_CONFIG, ucl.UCL_EMIT_JSON,
                         ucl.UCL_EMIT_JSON_COMPACT):
             self.assertEqual(ucl.load(ucl.dump(data, emitter)), data)
+
+    def test_max_depth(self):
+        def nested(depth, wrap):
+            data = wrap(None)
+            for _ in range(depth - 1):
+                data = wrap(data)
+            return data
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(10000)
+        try:
+            for wrap in (lambda x: [x], lambda x: { "a" : x }):
+                # As deep as the parser allows
+                try:
+                    res = ucl.dump(nested(1024, wrap), ucl.UCL_EMIT_JSON_COMPACT)
+                except RuntimeError:
+                    # Some builds of 3.12 and 3.13 have a lower fixed limit
+                    self.skipTest("the recursion limit of Python is too low")
+                self.assertEqual(ucl.dump(ucl.load(res), ucl.UCL_EMIT_JSON_COMPACT),
+                                 res)
+                for depth in (1025, 5000):
+                    with self.assertRaises(RuntimeError): # RecursionError
+                        ucl.dump(nested(depth, wrap))
+        finally:
+            sys.setrecursionlimit(limit)
+
+    def test_self_reference_in_thread(self):
+        # The stack of a thread can be too small for the limit of Python
+        res = []
+        def run():
+            data = []
+            data.append(data)
+            try:
+                ucl.dump(data)
+            except RuntimeError as e: # RecursionError
+                res.append(e)
+        old = threading.stack_size(1024 * 1024)
+        try:
+            thread = threading.Thread(target=run)
+            thread.start()
+            thread.join()
+        finally:
+            threading.stack_size(old)
+        self.assertEqual(len(res), 1)
