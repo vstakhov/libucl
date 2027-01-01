@@ -147,6 +147,69 @@ test_filter_nil(lua_State *L)
 	ucl_object_unref(top);
 }
 
+static void
+run_lua(lua_State *L, const char *what, const char *code)
+{
+	if (luaL_dostring(L, code) != 0) {
+		fprintf(stderr, "%s: %s\n", what, lua_tostring(L, -1));
+		assert(0);
+	}
+	lua_settop(L, 0);
+}
+
+/*
+ * Each level of a nested value took slots of the Lua stack that were never
+ * reserved, so a document of 45 nested arrays was enough to write past its end
+ */
+static void
+test_deep_nesting(lua_State *L)
+{
+	run_lua(L, "deep push",
+			"local ucl = require 'ucl'\n"
+			"local function check(p, open, leaf, close, key, n)\n"
+			"  assert(p:parse_string(open:rep(n) .. leaf .. close:rep(n)))\n"
+			"  local o = p:get_object()\n"
+			"  for i = 1, n do assert(type(o) == 'table', i); o = o[key] end\n"
+			"  assert(type(o) ~= 'table')\n"
+			"end\n"
+			"check(ucl.untrusted_parser(), '[', '1', ']', 1, 64)\n"
+			"check(ucl.untrusted_parser(), '{\"a\":', '1', '}', 'a', 64)\n"
+			"check(ucl.parser(), '[', '1', ']', 1, 500)\n"
+			"check(ucl.parser(), '{\"a\":', '1', '}', 'a', 500)\n");
+	run_lua(L, "deep import",
+			"local ucl = require 'ucl'\n"
+			"for _, k in ipairs({'a', 1}) do\n"
+			"  local t = {}\n"
+			"  for i = 2, 500 do t = {[k] = t} end\n"
+			"  local s = ucl.to_json(t, true)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  assert(ucl.to_json(p:get_object(), true) == s)\n"
+			"end\n");
+}
+
+/* A table that contains itself was converted until the stack was exhausted */
+static void
+test_cyclic_table(lua_State *L)
+{
+	static const char *const cases[] = {
+		"local t = {}; t.a = t; return t",
+		"local t = {1, 2}; t[3] = t; return t",
+		"local t = {}; t.a = {b = {1, {c = t}}, d = 'x'}; return t",
+	};
+	unsigned int i;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		assert(luaL_dostring(L, cases[i]) == 0);
+		assert(lua_gettop(L) == 1);
+		assert(ucl_object_lua_import(L, 1) == NULL);
+		assert(lua_gettop(L) == 1);
+		assert(ucl_object_lua_import_escape(L, -1) == NULL);
+		assert(lua_gettop(L) == 1);
+		lua_settop(L, 0);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -157,6 +220,8 @@ int main(int argc, char **argv)
 	L = make_state();
 	test_repeated_keys(L);
 	test_filter_nil(L);
+	test_deep_nesting(L);
+	test_cyclic_table(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
