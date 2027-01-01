@@ -694,11 +694,30 @@ ucl_emit_msgpack_elt(struct ucl_emitter_context *ctx,
 	}
 }
 
+/*
+ * A msgpack or cbor map head carries the number of pairs that follow, but a
+ * multi-value key contributes only its first value (see the loops below), so
+ * the head must count keys, not values. Using obj->len made the head claim
+ * more pairs than were written and the document could not be read back.
+ */
+static uint64_t
+ucl_emitter_count_keys(const ucl_object_t *obj)
+{
+	ucl_object_iter_t it = NULL;
+	uint64_t count = 0;
+
+	while (ucl_object_iterate((ucl_object_t *)obj, &it, true) != NULL) {
+		count++;
+	}
+
+	return count;
+}
+
 static void
 ucl_emit_msgpack_start_obj(struct ucl_emitter_context *ctx,
 						   const ucl_object_t *obj, bool _first, bool _print_key)
 {
-	ucl_emitter_print_object_msgpack(ctx, obj->len);
+	ucl_emitter_print_object_msgpack(ctx, ucl_emitter_count_keys(obj));
 }
 
 static void
@@ -824,7 +843,7 @@ static void
 ucl_emit_cbor_start_obj(struct ucl_emitter_context *ctx,
 						const ucl_object_t *obj, bool _first, bool _print_key)
 {
-	ucl_emitter_print_object_cbor(ctx, obj->len);
+	ucl_emitter_print_object_cbor(ctx, ucl_emitter_count_keys(obj));
 }
 
 static void

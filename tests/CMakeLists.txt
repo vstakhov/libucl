@@ -42,6 +42,10 @@ add_ucl_test(test_msgpack_malformed test_msgpack_malformed.c msgpack_malformed.t
 add_ucl_test(test_cbor test_cbor.c cbor.test)
 add_ucl_test(test_cbor_vectors test_cbor_vectors.c cbor_vectors.test)
 add_ucl_test(test_roundtrip test_roundtrip.c roundtrip.test)
+add_executable(test_emit_map_head test_emit_map_head.c)
+target_include_directories(test_emit_map_head PRIVATE ${COMMON_TEST_INCLUDES})
+target_link_libraries(test_emit_map_head PRIVATE ${COMMON_TEST_LIBS})
+add_test(NAME test_emit_map_head COMMAND test_emit_map_head)
 
 add_executable(test_limits test_limits.c)
 target_include_directories(test_limits PRIVATE ${COMMON_TEST_INCLUDES})
