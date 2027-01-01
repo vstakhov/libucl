@@ -126,6 +126,36 @@ test_repeated_keys(lua_State *L)
 	}
 }
 
+/* The external refs validate() returns were released twice */
+static void
+test_validate_ext_refs(lua_State *L)
+{
+	static const char code[] =
+			"local ucl = require 'ucl'\n"
+			"local function wrap(s)\n"
+			"  local p = ucl.parser()\n"
+			"  assert(p:parse_string(s))\n"
+			"  return p:get_object_wrapped()\n"
+			"end\n"
+			"local obj, refs = wrap('{\"a\": 1}'), wrap('{\"b\": 2}')\n"
+			"local function check(expect, ...)\n"
+			"  local res, _, out = obj:validate(...)\n"
+			"  assert(res == expect)\n"
+			"  out = nil\n"
+			"  collectgarbage()\n"
+			"  collectgarbage()\n"
+			"  assert(refs:tostring() == '{\"b\":2}')\n"
+			"end\n"
+			"check(true, wrap('{\"type\": \"object\"}'), refs)\n"
+			"check(false, wrap('{\"type\": \"array\"}'), refs)\n"
+			"check(false, wrap('{\"type\": \"object\"}'), '#/none', refs)\n";
+
+	if (luaL_dostring(L, code) != 0) {
+		fprintf(stderr, "ext_refs: %s\n", lua_tostring(L, -1));
+		assert(0);
+	}
+}
+
 /*
  * ucl_object_push_lua_filter_nil() pushed each value of a repeated key as
  * the values from it to the last one, and left their nulls as they were
@@ -156,6 +186,7 @@ int main(int argc, char **argv)
 
 	L = make_state();
 	test_repeated_keys(L);
+	test_validate_ext_refs(L);
 	test_filter_nil(L);
 	lua_close(L);
 
