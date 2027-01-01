@@ -409,6 +409,36 @@ test_explicit_gc(lua_State *L)
 			"assert(o:validate(o) == false)\n");
 }
 
+/* Any userdata but ucl.null was read as a text of rspamd */
+static void
+test_userdata(lua_State *L)
+{
+	static const char null_code[] =
+			"local ucl = require 'ucl'\n"
+			"assert(ucl.to_json({a = ucl.null, b = 1}, true):find('\"a\":null', 1, true))\n";
+	lua_State *other;
+
+	run_lua(L, "userdata",
+			"local ucl = require 'ucl'\n"
+			"local p = ucl.parser()\n"
+			"assert(p:parse_string('a = [1, {b = c}]'))\n"
+			"local o = p:get_object_wrapped()\n"
+			"assert(ucl.to_json({o, o}, true) == "
+			"'[{\"a\":[1,{\"b\":\"c\"}]},{\"a\":[1,{\"b\":\"c\"}]}]')\n"
+			"assert(ucl.to_json({x = o}, true) == '{\"x\":{\"a\":[1,{\"b\":\"c\"}]}}')\n"
+			"assert(ucl.to_json(o, true) == o:tostring())\n"
+			"assert(ucl.to_json({io.stdout, p, 1}, true) == '[null,null,1]')\n"
+			"assert(not pcall(p.parse_text, p, io.stdout))\n"
+			"o:__gc()\n"
+			"assert(ucl.to_json({o}, true) == '[null]')\n");
+
+	/* ucl.null was compared with that of the last state */
+	other = make_state();
+	run_lua(L, "null of the first state", null_code);
+	run_lua(other, "null of the second state", null_code);
+	lua_close(other);
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -429,6 +459,7 @@ int main(int argc, char **argv)
 	test_import_keys(L);
 	test_emit_function(L);
 	test_explicit_gc(L);
+	test_userdata(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
