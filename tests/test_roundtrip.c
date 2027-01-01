@@ -176,6 +176,28 @@ build_simple(void)
 	return obj;
 }
 
+/* Control characters were replaced by U+FFFD, and a NUL in a heredoc or a
+ * single quoted string was written as is, which cut the output there. */
+static ucl_object_t *
+build_control_characters(void)
+{
+	ucl_object_t *obj = ucl_object_typed_new(UCL_OBJECT);
+	ucl_object_t *cur;
+	const char v1[] = "a\0b\001\033\037\177c";
+	const char v2[] =
+		"a long heredoc-eligible string with enough characters in it to be "
+		"taken for one\nand a NUL \0 in the second line";
+
+	insert_lstring(obj, "short", v1, sizeof(v1) - 1);
+	insert_lstring(obj, "multiline", v2, sizeof(v2) - 1);
+	cur = ucl_object_fromlstring("x\0y", 3);
+	cur->flags |= UCL_OBJECT_SQUOTED;
+	ucl_object_insert_key(obj, cur, "squoted", 0, true);
+	insert_lstring(obj, "last", "kept", 4);
+
+	return obj;
+}
+
 static const struct roundtrip_case cases[] = {
 	{"simple",                   build_simple},
 	{"heredoc_normal",           build_heredoc_normal},
@@ -185,6 +207,7 @@ static const struct roundtrip_case cases[] = {
 	{"squote_simple",            build_squote_simple},
 	{"squote_backslash_quote",   build_squote_backslash_quote},
 	{"combined",                 build_combined},
+	{"control_characters", build_control_characters},
 };
 
 static int
