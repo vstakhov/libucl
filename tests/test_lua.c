@@ -460,6 +460,22 @@ test_function_of_coroutine(lua_State *L)
 	ucl_object_unref(obj);
 }
 
+/* The tables of get_object() took themselves for wrapped objects */
+static void
+test_table_tostring(lua_State *L)
+{
+	run_lua(L, "tostring",
+			"local p = require('ucl').parser()\n"
+			"assert(p:parse_string('a = 1; a = 2; b = [3]'))\n"
+			"local o = p:get_object()\n"
+			"assert(tostring(o.a) == '[1,2]')\n"
+			"assert(tostring(o.b) == '[3]')\n"
+			"o.a = nil\n"
+			"assert(tostring(o) == '{\"b\":[3]}')\n"
+			"o.o = o\n"
+			"assert(tostring(o):find('^table: '))\n");
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -482,6 +498,7 @@ int main(int argc, char **argv)
 	test_explicit_gc(L);
 	test_userdata(L);
 	test_function_of_coroutine(L);
+	test_table_tostring(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
