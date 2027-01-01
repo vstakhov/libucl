@@ -40,6 +40,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Lua tables of values written as nested braces, keys sorted */
@@ -313,6 +314,27 @@ test_import_keys(lua_State *L)
 			"assert(ucl.to_json({[true] = {1}, x = 1}, true) == '{\"x\":1}')\n");
 }
 
+/* Emitting a function cleared the stack of the caller */
+static void
+test_emit_function(lua_State *L)
+{
+	ucl_object_t *obj;
+	unsigned char *out;
+
+	assert(luaL_dostring(L, "return {function() return 'res' end}") == 0);
+	obj = ucl_object_lua_import(L, 1);
+	assert(obj != NULL);
+	lua_pushinteger(L, 42);
+
+	out = ucl_object_emit(obj, UCL_EMIT_JSON_COMPACT);
+	assert(out != NULL && strcmp((char *) out, "[\"res\"]") == 0);
+	assert(lua_gettop(L) == 2 && lua_tointeger(L, 2) == 42);
+
+	free(out);
+	ucl_object_unref(obj);
+	lua_settop(L, 0);
+}
+
 int main(int argc, char **argv)
 {
 	lua_State *L;
@@ -329,6 +351,7 @@ int main(int argc, char **argv)
 	test_binary_strings(L);
 	test_gen_ucl(L);
 	test_import_keys(L);
+	test_emit_function(L);
 	lua_close(L);
 
 	printf("All lua tests passed\n");
