@@ -125,3 +125,10 @@ class DumpTest(unittest.TestCase):
         for data in (lst, dct):
             with self.assertRaises(RuntimeError): # RecursionError
                 ucl.dump(data)
+
+    def test_control_characters(self):
+        # The long one is written as a heredoc by default
+        data = { "a" : "x\0\x01\x1b\x7fy", "b" : "line\n" * 20 + "a\0b", "c" : 1 }
+        for emitter in (ucl.UCL_EMIT_CONFIG, ucl.UCL_EMIT_JSON,
+                        ucl.UCL_EMIT_JSON_COMPACT):
+            self.assertEqual(ucl.load(ucl.dump(data, emitter)), data)
