@@ -79,12 +79,14 @@ class DumpTest(unittest.TestCase):
         self.assertEqual(ucl.dump(data, ucl.UCL_EMIT_CBOR),
                          b"\xa1\x61a\x01")
 
+    @unittest.skipIf(sys.version_info[0] < 3, 'str is not unicode')
     def test_keys_and_strings(self):
         data = { "key" : "value", "long key " * 20 : "long value " * 20,
                  "\u00e9" : "\u65e5\u672c", "q\"" : "a\nb" }
         res = ucl.dump(data, ucl.UCL_EMIT_JSON)
         self.assertEqual(json.loads(res), data)
 
+    @unittest.skipIf(sys.version_info[0] < 3, 'str is not unicode')
     def test_lone_surrogate(self):
         for data in ("\ud800", ["\ud800"], { "a" : "\ud800" }, { "\ud800" : 1 }):
             with self.assertRaises(UnicodeEncodeError):

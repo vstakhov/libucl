@@ -1,5 +1,6 @@
 from .compat import unittest
 import ucl
+import sys
 
 class LoadTest(unittest.TestCase):
     def test_no_args(self):
@@ -55,13 +56,16 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(ucl.load("{}"), {})
 
     def test_single_brace(self):
-        self.assertEqual(ucl.load("{"), {})
+        with self.assertRaises(ValueError):
+            ucl.load("{")
 
     def test_single_back_brace(self):
-        self.assertEqual(ucl.load("}"), {})
+        with self.assertRaises(ValueError):
+            ucl.load("}")
 
     def test_single_square_forward(self):
-        self.assertEqual(ucl.load("["), [])
+        with self.assertRaises(ValueError):
+            ucl.load("[")
 
     def test_invalid_ucl(self):
         with self.assertRaisesRegex(ValueError, "unfinished key$"):
@@ -121,6 +125,7 @@ class LoadTest(unittest.TestCase):
             }
         self.assertEqual(ucl.load(data), valid)
 
+    @unittest.skipIf(sys.version_info[0] < 3, 'str is not unicode')
     def test_invalid_utf8(self):
         # A lone surrogate has no valid UTF-8 form
         for data in ('{"a": "\\ud800"}', '{"\\ud800": 1}', '["\\ud800"]',
@@ -131,6 +136,7 @@ class LoadTest(unittest.TestCase):
     def test_embedded_nul(self):
         self.assertEqual(ucl.load('{"a": "x\\u0000y"}'), { "a" : "x\0y" })
 
+    @unittest.skipIf(sys.version_info[0] < 3, 'str is not unicode')
     def test_unicode(self):
         self.assertEqual(ucl.load('{"\u00e9": ["\u65e5\u672c"]}'),
                          { "\u00e9" : ["\u65e5\u672c"] })

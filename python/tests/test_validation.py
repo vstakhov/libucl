@@ -11,6 +11,19 @@ comment_re = re.compile('\/\*((?!\*\/).)*?\*\/', re.DOTALL | re.MULTILINE)
 def json_remove_comments(content):
     return comment_re.sub('', content)
 
+class RepeatedKeys(dict):
+    """An object that had some key more than once, which a dict cannot have"""
+
+def json_object(pairs):
+    res = dict(pairs)
+    return res if len(res) == len(pairs) else RepeatedKeys(res)
+
+def has_repeated_keys(data):
+    if isinstance(data, dict):
+        return isinstance(data, RepeatedKeys) or \
+            any(has_repeated_keys(x) for x in data.values())
+    return isinstance(data, list) and any(has_repeated_keys(x) for x in data)
+
 class ValidationTest(unittest.TestCase):
     def validate(self, jsonfile):
         def perform_test(schema, data, valid, description):
@@ -25,12 +38,16 @@ class ValidationTest(unittest.TestCase):
         with open(jsonfile) as f:
             try:
                 # data = json.load(f)
-                data = json.loads(json_remove_comments(f.read()))
+                data = json.loads(json_remove_comments(f.read()),
+                                  object_pairs_hook=json_object)
             except ValueError as e:
                 raise self.skipTest('Failed to load JSON: %s' % str(e))
 
             for testgroup in data:
                 for test in testgroup['tests']:
+                    # These are implicit arrays, which Python has no form for
+                    if has_repeated_keys([testgroup['schema'], test['data']]):
+                        continue
                     perform_test(testgroup['schema'], test['data'],
                         test['valid'], test['description'])
 
