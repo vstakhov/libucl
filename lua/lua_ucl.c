@@ -495,7 +495,7 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 
 			if (lua_type (L, -1) == LUA_TNUMBER) {
 				double num = lua_tonumber (L, -1);
-				if (num == (int) num) {
+				if (num >= 1 && num <= INT_MAX && num == (int) num) {
 					if (num > max) {
 						max = num;
 					}
@@ -515,7 +515,7 @@ ucl_object_lua_fromtable (lua_State *L, int idx, struct lua_ucl_import_state *st
 		}
 	}
 
-	/* Table iterate */
+	if (is_array && max != nelts) { is_array = false; } /* Table iterate */
 	if (is_array) {
 
 		if (!is_implicit) {
