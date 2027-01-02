@@ -128,10 +128,27 @@ bool ucl_parse_csexp(struct ucl_parser *parser)
 			break;
 
 		case read_obrace:
-			if (depth >= UCL_MAX_NESTING) {
+			/*
+			 * The parser budgets apply here as they do to the other
+			 * formats: a csexp element costs as little as three input
+			 * bytes ("1:a") and a list a single one, so without the
+			 * accounting below a small document could build a tree far
+			 * beyond max_nodes/max_alloc, and nesting was bounded by
+			 * UCL_MAX_NESTING alone even when a smaller max_depth was
+			 * configured. max_depth defaults to UCL_MAX_NESTING, so
+			 * the default behaviour is unchanged.
+			 */
+			if (parser->limits.max_depth > 0 &&
+				(uint64_t) depth >= parser->limits.max_depth) {
 				ucl_create_err(&parser->err,
-							   "csexp nesting too deep (over %d)",
-							   UCL_MAX_NESTING);
+							   "csexp nesting too deep (over %ju)",
+							   (uintmax_t) parser->limits.max_depth);
+				parser->err_code = UCL_ENESTED;
+				state = parse_err;
+				continue;
+			}
+
+			if (!ucl_parser_account_node(parser)) {
 				state = parse_err;
 				continue;
 			}
@@ -210,6 +227,18 @@ bool ucl_parse_csexp(struct ucl_parser *parser)
 				state = parse_err;
 				continue;
 			}
+			if (parser->limits.max_string_length > 0 &&
+				len > parser->limits.max_string_length) {
+				ucl_create_err(&parser->err, "csexp string is too long: %ju",
+							   (uintmax_t) len);
+				parser->err_code = UCL_ELIMIT;
+				state = parse_err;
+				continue;
+			}
+			if (!ucl_parser_account_node(parser)) {
+				state = parse_err;
+				continue;
+			}
 			obj = ucl_object_typed_new(UCL_STRING);
 
 			if (obj == NULL) {
@@ -223,6 +252,12 @@ bool ucl_parse_csexp(struct ucl_parser *parser)
 			obj->flags |= UCL_OBJECT_BINARY;
 
 			if (!(parser->flags & UCL_PARSER_ZEROCOPY)) {
+				/* The contents are about to be copied, so they cost us memory too */
+				if (!ucl_parser_account_alloc(parser, len + 1)) {
+					ucl_object_unref(obj);
+					state = parse_err;
+					continue;
+				}
 				ucl_copy_value_trash(obj);
 			}
 

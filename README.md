@@ -69,7 +69,7 @@ struct ucl_parser *parser = ucl_parser_new(UCL_PARSER_SAFE_FLAGS);
 ucl_parser_set_limits(parser, &limits);
 ```
 
-A zero value means "no limit" for that field. Only `max_depth` is set by default (to `1024`), since the other budgets would reject large but perfectly valid inputs. Exceeding a limit aborts the parse with `UCL_ELIMIT`, or `UCL_ENESTED` for the depth limit. The limits apply to the UCL, JSON, MessagePack and CBOR parsers alike; the binary formats in particular amplify harder than text, as a whole container costs a single byte.
+A zero value means "no limit" for that field. Only `max_depth` is set by default (to `1024`), since the other budgets would reject large but perfectly valid inputs. Exceeding a limit aborts the parse with `UCL_ELIMIT`, or `UCL_ENESTED` for the depth limit. The limits apply to the UCL, JSON, MessagePack, CBOR and canonical S-expression parsers alike; the binary formats in particular amplify harder than text, as a whole container costs a single byte.
 
 From Lua, `ucl.untrusted_parser([limits])` creates a parser with these budgets already applied, and `parser:set_limits()` / `parser:get_limits()` adjust them on any parser.
 

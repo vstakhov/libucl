@@ -74,6 +74,15 @@ parse_msgpack(struct ucl_parser *p, const char *input, size_t len)
 									 UCL_DUPLICATE_APPEND, UCL_PARSE_MSGPACK);
 }
 
+
+static bool
+parse_csexp(struct ucl_parser *p, const char *input, size_t len)
+{
+	return ucl_parser_add_chunk_full(p, (const unsigned char *) input, len,
+									 ucl_parser_get_default_priority(p),
+									 UCL_DUPLICATE_APPEND, UCL_PARSE_CSEXP);
+}
+
 /* `depth` nested arrays: [[[...]]] */
 static char *
 nested_arrays(unsigned depth, size_t *len)
@@ -500,6 +509,97 @@ test_msgpack_limits(void)
 		assert(arr != NULL);
 		assert(ucl_object_type(arr) == UCL_ARRAY);
 		assert(ucl_array_size(arr) == 3);
+		ucl_object_unref(top);
+	}
+	ucl_parser_free(p);
+}
+
+
+static void
+test_csexp_limits(void)
+{
+	struct ucl_parser *p;
+	struct ucl_parser_limits limits;
+	char *input;
+	size_t len;
+	unsigned i;
+
+	/* A custom depth limit applies, not just UCL_MAX_NESTING */
+	memset(&limits, 0, sizeof(limits));
+	limits.max_depth = 8;
+	p = make_parser(&limits);
+	input = malloc(9 * 2 + 4);
+	assert(input != NULL);
+	memset(input, '(', 9);
+	memcpy(input + 9, "1:a", 3);
+	memset(input + 12, ')', 9);
+	assert(parse_csexp(p, input, 21) == false);
+	assert(ucl_parser_get_error_code(p) == UCL_ENESTED);
+	free(input);
+	ucl_parser_free(p);
+
+	/* Within the limit it parses, and the tree frees */
+	p = make_parser(&limits);
+	input = malloc(8 * 2 + 4);
+	assert(input != NULL);
+	memset(input, '(', 8);
+	memcpy(input + 8, "1:a", 3);
+	memset(input + 11, ')', 8);
+	assert(parse_csexp(p, input, 19) == true);
+	free(input);
+	ucl_parser_free(p);
+
+	/* max_nodes: one list of 1000 three-byte elements */
+	len = 1000 * 3 + 2;
+	input = malloc(len);
+	assert(input != NULL);
+	input[0] = '(';
+	for (i = 0; i < 1000; i++) {
+		memcpy(input + 1 + i * 3, "1:a", 3);
+	}
+	input[len - 1] = ')';
+
+	memset(&limits, 0, sizeof(limits));
+	limits.max_nodes = 16;
+	p = make_parser(&limits);
+	assert(parse_csexp(p, input, len) == false);
+	assert(ucl_parser_get_error_code(p) == UCL_ELIMIT);
+	ucl_parser_free(p);
+
+	/* max_alloc */
+	memset(&limits, 0, sizeof(limits));
+	limits.max_alloc = 512;
+	p = make_parser(&limits);
+	assert(parse_csexp(p, input, len) == false);
+	assert(ucl_parser_get_error_code(p) == UCL_ELIMIT);
+	ucl_parser_free(p);
+	free(input);
+
+	/* max_string_length */
+	memset(&limits, 0, sizeof(limits));
+	limits.max_string_length = 4;
+	p = make_parser(&limits);
+	assert(parse_csexp(p, "(5:abcde)", 9) == false);
+	assert(ucl_parser_get_error_code(p) == UCL_ELIMIT);
+	ucl_parser_free(p);
+
+	p = make_parser(&limits);
+	assert(parse_csexp(p, "(4:abcd)", 8) == true);
+	ucl_parser_free(p);
+
+	/* Conforming input is unaffected */
+	memset(&limits, 0, sizeof(limits));
+	limits.max_depth = 16;
+	limits.max_nodes = 1024;
+	limits.max_alloc = 1024 * 1024;
+	limits.max_string_length = 1024;
+	p = make_parser(&limits);
+	assert(parse_csexp(p, "(3:foo(3:bar))", 14) == true);
+	{
+		ucl_object_t *top = ucl_parser_get_object(p);
+
+		assert(top != NULL);
+		assert(ucl_array_size(top) == 2);
 		ucl_object_unref(top);
 	}
 	ucl_parser_free(p);
@@ -1092,6 +1192,7 @@ int main(int argc, char **argv)
 	test_string_and_key_limits();
 	test_limits_accessors();
 	test_msgpack_limits();
+	test_csexp_limits();
 	test_binary_string_ownership();
 	test_map_ending_in_empty_value();
 	test_deep_destruction();
